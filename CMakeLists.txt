@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-option(RG_NATIVE "Link native C from external/Taitof3Decomp (ROM-derived, local builds only)" OFF)
+option(RG_NATIVE "Link native C generated from your own Taitof3Decomp checkout (ROM-derived, local use only, never shipped)" OFF)
 if(RG_NATIVE)
   include(cmake/native.cmake)   # defines target rgnative (decompiled routines + generated table)
 endif()

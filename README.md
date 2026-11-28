@@ -74,3 +74,12 @@ No ROMs are included. You must supply your own legally dumped MAME `dariusg.zip`
 ## Licence
 
 [MIT](LICENSE) for ReplicantGaiden's own code. Third-party components keep their own licences (MAME: BSD-3-Clause, Musashi: MIT, RmlUi: MIT, SDL: zlib).
+
+## Optional native-code variant (local only)
+
+Released binaries are interpreter-only. If you have your own checkout of Taitof3Decomp and a Darius Gaiden ROM you can
+build a variant that runs the decompiled C routines natively, cross-checked against the interpreter:
+
+    tools/build_native.sh --decomp /path/to/Taitof3Decomp --rom /path/to/dariusg.zip
+
+Everything ROM-derived is generated on your machine and stays there. See `docs/NATIVE_TABLE.md`.

@@ -72,13 +72,17 @@ generation and linkage.
 ## Runtime layer (Phase 5)
 
 Build with `-DRG_NATIVE=ON` (local only; the table and routines are ROM-derived and are not shipped in public binaries).
+Use `tools/build_native.sh --decomp <Taitof3Decomp checkout> --rom <dariusg.zip>`: it configures with
+`-DRG_NATIVE=ON -DRG_DECOMP_DIR=...`, builds, and generates the verification profile locally
+(`build-native/native_profile.tsv`). This repository ships only the generator, the bus shim, the hook layer and
+the scripts; the generated table, the routines' object code and the profile are never committed or released.
 
 Switches of `replicantgaiden`: `--native`, `--native-verify`, `--native-profile FILE`, `--native-profile-out FILE`,
 `--native-report`, `--native-only A,B`, `--native-skip A,B`.
 
 * `--native-verify`: each hooked call runs natively on the side, is rolled back, then the interpreter performs the same call
   and registers, RAM and MMIO writes are diffed (hot routines are sampled: first 300 calls, then 1 in 256).
-* Profile (`docs/native_profile.tsv`, merged from 8 random 9000-frame runs, `tools/gen_inputs.py` + `tools/merge_profiles.py`):
+* Profile (generated locally, e.g. merged from 8 random 9000-frame runs, `tools/gen_inputs.py` + `tools/merge_profiles.py`):
   304 entries exercised, 283 clean, 21 dirty. With `--native-profile`, only clean entries are hooked and each native call
   charges its measured interpreter cycle cost.
 * Dirty entries fall in two groups: (a) routines that write hardware ports the decomp deliberately does not model

@@ -2,7 +2,14 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 get_filename_component(_rg_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
-set(_rg_decomp "${_rg_root}/external/Taitof3Decomp")
+# Taitof3Decomp is a separate repository and is not part of this project's source: point RG_DECOMP_DIR at your own
+# checkout (default: the optional submodule external/Taitof3Decomp). Nothing ROM-derived is stored here or shipped.
+set(RG_DECOMP_DIR "${_rg_root}/external/Taitof3Decomp" CACHE PATH "Taitof3Decomp checkout used by RG_NATIVE")
+if(NOT EXISTS "${RG_DECOMP_DIR}/Makefile" OR NOT EXISTS "${RG_DECOMP_DIR}/work/functions.tsv")
+  message(FATAL_ERROR "RG_NATIVE=ON needs a Taitof3Decomp checkout: set -DRG_DECOMP_DIR=<path> "
+                      "(or run tools/build_native.sh). Not found: ${RG_DECOMP_DIR}")
+endif()
+set(_rg_decomp "${RG_DECOMP_DIR}")
 set(_rg_generator "${_rg_root}/tools/gen_native_table.py")
 set(_rg_table "${CMAKE_CURRENT_BINARY_DIR}/generated/rg_native_table.c")
 
