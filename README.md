@@ -70,7 +70,7 @@ The arcade runs at `58.94 FPS` (100 % speed). Numbers below were measured with t
 | Device | CPU | GPU | Video driver / renderer | OS / session | Tested performance |
 |---|---|---|---|---|---|
 | **x86-64 PC (model not recorded), Steam Gaming Mode** | Intel Core Ultra 5 135H (4P+8E+2LP, 18 threads, `powersave` governor) | Intel Arc Graphics (Meteor Lake, Mesa, Xe KMD) | SDL `x11` (Xwayland inside gamescope) + `opengles2`; PipeWire audio | **CachyOS**, gamescope session, added as a non-Steam game | **x1: 59.0 fps, full speed.** **x4: 58.9 fps emulation, 58.9 frames/s shown** (render 13-15 ms avg on 8 threads, up to ~24 ms). Audio queue steady at ~80 ms, 0 drops / 0 underruns. |
-| **Anbernic RG34XX** | Allwinner H700 (4x Cortex-A53, 1.5 GHz max) | ARM Mali-G31 MP2 | SDL **2** (PortMaster zip / `replicantgaiden-sdl2`, the firmware's `libSDL2`): video driver `mali`, `opengles2`; ALSA audio | **Knulli** (Batocera 42, kernel 4.9) | **x1: 58.9 frames/s shown at 59.0 emulation fps** (full speed, audio queue ~78 ms, 0 drops / 0 underruns), emulation ~15 ms and render ~7 ms (3 threads) per frame. Measured over SSH with EmulationStation stopped; with ES running it competes for the display and the swap rate falls to 30-36/s. Not yet confirmed when launched from ES's own menu. |
+| **Anbernic RG34XX** | Allwinner H700 (4x Cortex-A53, 1.5 GHz max) | ARM Mali-G31 MP2 | SDL **2** (PortMaster zip / `replicantgaiden-sdl2`, the firmware's `libSDL2`): video driver `mali`, `opengles2`; ALSA audio | **Knulli** (Batocera 42, kernel 4.9) | **x1: full speed in gameplay, 58.9-59.0 frames/s shown at 59.0 emulation fps**, audio queue ~80 ms, 0 drops / 0 underruns over an 83 s scripted play-through. Emulation 10-12 ms avg / 15-17 ms max per frame (ES5510 on its own thread), render 8-13 ms (3 threads). Launched from EmulationStation's Ports menu and played with the built-in controls (RG34XX controller preset): plays smoothly. |
 
 Before 0.0.4 the same machine at x4 fell to ~48 fps emulation with the audio queue draining to 0 (single-threaded renderer inside the emulation loop). Before 0.0.3 the sound drifted out of sync after about a minute (sound ring overflow); both are fixed.
 
@@ -83,7 +83,16 @@ Before 0.0.4 the same machine at x4 fell to ~48 fps emulation with the audio que
 | emulation on its own paced thread | 1 | 36.0 |
 | emulation on its own paced thread | 3 (now the default on 2-4 core CPUs) | **58.9** |
 
-Emulation costs ~15 ms per frame on this CPU, so the display swap (which blocks until the next vsync) must not share a thread with it, and a frame must be drawn in well under 16.7 ms (18 ms on one thread, 7 ms on three). The ES5510 reverb DSP is the largest single piece of the emulation (27 % in a local profile); making its delay-RAM reads lazy gave no measurable gain on the A53 (44.4 s vs 45.0 s for 3000 frames), so it was not kept. `RG_PRESENT_BENCH=1` measures `present()` alone.
+Emulation costs ~15 ms per frame on this CPU, so the display swap (which blocks until the next vsync) must not share a thread with it, and a frame must be drawn in well under 16.7 ms (18 ms on one thread, 7 ms on three). `RG_PRESENT_BENCH=1` measures `present()` alone.
+
+That was enough for the attract mode but not for gameplay: with many enemies on screen emulation rose to 33-70 ms per pass, the game slowed down and audio underran. Per-frame cost in gameplay (`RG_PROF=1`) was sound 68000 ~6.4 ms, ES5510 reverb DSP ~4-6 ms, main 68EC020 ~3.6 ms, ES5505 ~0.9 ms. The fix is running the ES5510 on its own worker thread: the emulation thread queues every sample and every host write in order, and waits only when the sound CPU reads a DSP latch (~3 times per frame) or the frame's audio is collected, so the output stays bit-identical (`RG_AUDIO_THREAD=0` runs it inline).
+
+| Change (3000 headless frames on the A53, `performance` governor) | Time |
+|---|---|
+| ES5510 inline | 42.2 s |
+| ES5510 on its own thread | **27.4 s** |
+
+Smaller things that did not help or only a little: lazy ES5510 delay-RAM reads (no gain, not kept), thread priorities (no measurable change), skipping Musashi's per-instruction register save and the native-hook lookup for sound-CPU instructions (~2 %).
 
 ### Headless / development only (no window, no audio device)
 
@@ -97,10 +106,9 @@ Emulation costs ~15 ms per frame on this CPU, so the display swap (which blocks 
 
 ### Not tested yet
 
-- **Other Mali / Panfrost / libmali handhelds** (RGB30, RG353, Miyoo, TrimUI...): only the RG34XX / Knulli was tried. The PortMaster launcher was installed by hand there and has not been run through EmulationStation.
+- **Other Mali / Panfrost / libmali handhelds** (RGB30, RG353, Miyoo, TrimUI...): only the RG34XX / Knulli was tried (launcher copied by hand, not installed through the PortMaster app).
 - **Steam Deck** hardware and SteamOS: only a desktop x86-64 gaming-mode session was tried.
 - **The `vulkan` and `gpu` SDL renderers**: selectable with `--renderer`, but every run so far used `opengles2` (and `software` in the offscreen checks).
-- **Gamepad input and the Select + Start menu** on a physical controller (the RG34XX run was started over SSH).
 - **Windows-on-ARM64, Android, Raspberry Pi / SBCs.**
 
 If you run it on another device, the `log.txt` lines (video driver, renderer, fps, `shown/s`, audio queue) are exactly what is needed to add a row here.
