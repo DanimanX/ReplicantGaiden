@@ -23,3 +23,6 @@ log.txt
 Thumbs.db
 .vscode/
 .idea/
+
+# MAME reference dumps (ROM-derived)
+ref/

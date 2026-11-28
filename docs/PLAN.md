@@ -69,17 +69,15 @@ Single CMake project for desktop; ProjectDural-style shell scripts for the two P
 | 2 | Interpreter-only machine: romset loader, memory map, Musashi main CPU, IRQs, EEPROM, inputs | boots to attract (RAM matches MAME at frame N) |
 | 3 | F3 video port (software, 320×232) | attract + stage 1 visually match MAME |
 | 4 | Sound: 68000 + ES5505 + ES5510 + DPRAM | music/SFX audible and correct |
-| 5 | Native hooks + journal + `--verify` | all 2606 functions hooked, mismatch report generated |
+| 5 | (optional, `RG_NATIVE`) Native hooks + journal + `--verify` | all 2606 functions hooked, mismatch report generated |
 | 6 | Host UI: RmlUi menus, settings.ini, controls, save states | menus complete |
-| 7 | Enhancements: GPU upscale, filters, CRT, HD packs | selectable in menu |
+| 7 | Internal resolution scaling (GPU render at 1x-4x+), optional filters/CRT | selectable in menu |
 | 8 | Desktop packaging: Win/Linux/macOS × x64/arm64 + CI | 6 artefacts from CI |
 | 9 | PortMaster GLES (Mali) + Vulkan aarch64 | zips run on H700 / RK3566 at full speed |
 
-## Questions before I start
+## Decisions (2026-11-28)
 
-1. **Architecture** — OK with the hybrid (Musashi as the safety net + native C hooks)? It's the only way to be fully playable while the 988 bail-outs exist.
-2. **Distribution / legal** — ProjectDural only ships ROM-free and game-code-free binaries. The native C from Taitof3Decomp is ROM-derived. Options:
-   - (a) the binaries include the native C (simplest, best performance);
-   - (b) public releases are interpreter-only (ROM-free) and native C is only built locally from the decomp submodule.
-3. **Linking to the decomp** — git submodule of `Taitof3Decomp` (recommended, fixes go upstream) or a vendored copy?
-4. **"Mejorar texturas"** — is shaders/filters + optional HD tile packs what you had in mind, or do you also want AI upscaling of the graphics ROMs (pre-generated packs)?
+1. **Architecture**: hybrid kept, but the **public/default build is interpreter-only** (Musashi). Native C from Taitof3Decomp sits behind `-DRG_NATIVE=ON` (OFF by default), only for local builds and `--verify`.
+2. **Distribution**: releases ship no ROM and no ROM-derived code (same line as ProjectDural).
+3. **Decomp link**: git submodule `external/Taitof3Decomp`.
+4. **"Mejorar texturas"** = **selectable internal resolution** (1x-4x+), not AI-upscaled ROM packs. Consequence: phase 3 must be built so tilemaps/sprites/line RAM can render at N x native on the GPU (SDL_GPU), with a software 320x232 path as the reference for matching MAME. Post filters (xBRZ/ScaleFX/CRT) are optional extras; HD tile packs are dropped from scope.
