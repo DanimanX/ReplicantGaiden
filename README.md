@@ -8,9 +8,9 @@
 
 > **You must own an original copy of the game.** ReplicantGaiden does not include *Darius Gaiden*: supply your own `dariusg.zip` (from your own board or a legally obtained dump). The recompiled routines are derived from that game's program; do not redistribute them or the ROM. The program shows this notice at start-up.
 
-> **Status: 0.0.2.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
+> **Status: 0.0.3.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
 
-## What works in 0.0.2
+## What works in 0.0.3
 
 - **Recompiled game code:** 2583 routines (2415 of the 2606 decompiled function addresses) are hooked; those that matched the interpreter in differential testing run as native C (~80 % of emulated CPU cycles, ~44 % excluding the idle loop). Anything else, and any call that hits an undecompiled path, rolls back its RAM writes and runs in the interpreter. `--interpreter` runs everything interpreted; `--native-verify` diffs every call against it.
 
