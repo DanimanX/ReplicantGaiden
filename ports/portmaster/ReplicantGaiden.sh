@@ -13,7 +13,16 @@ get_controls 2>/dev/null
 GAMEDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/replicantgaiden"
 cd "$GAMEDIR" || exit 1
 export XDG_DATA_HOME="$GAMEDIR/conf"
-export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
+# Controller mapping, same preset as ProjectDural: PortMaster's own mapping when it provides one, otherwise the built-in
+# RG34XX one (Knulli leaves $sdl_controllerconfig empty, and SDL ignores a pad it has no mapping for). The bundled
+# gamecontrollerdb.txt (SDL_GameControllerDB) covers other handhelds.
+[ -f "$GAMEDIR/gamecontrollerdb.txt" ] && export SDL_GAMECONTROLLERCONFIG_FILE="$GAMEDIR/gamecontrollerdb.txt"
+if [ -n "$sdl_controllerconfig" ]; then
+  export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
+fi
+if [ -z "$SDL_GAMECONTROLLERCONFIG" ]; then
+  export SDL_GAMECONTROLLERCONFIG="19000000010000000100000000010000,Anbernic RG34XX Controller,platform:Linux,b:b3,a:b4,dpdown:h0.4,leftx:a0,lefty:a1,lefttrigger:b12,dpleft:h0.8,rightshoulder:b8,leftshoulder:b7,righttrigger:b13,dpright:h0.2,back:b9,start:b10,dpup:h0.1,y:b6,x:b5,guide:b11,"
+fi
 # Prefer the GLES2 path (libmali / Panfrost); fall back to Vulkan, then software. Override: RG_RENDERER=vulkan
 export RG_RENDERER="${RG_RENDERER:-opengles2,vulkan,software}"
 # Let SDL choose kmsdrm/wayland/x11 itself; export SDL_VIDEO_DRIVER=kmsdrm here only if a firmware needs it.

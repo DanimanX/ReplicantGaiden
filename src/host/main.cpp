@@ -460,7 +460,7 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&e)) {
             had_event = true;
             if (e.type == SDL_EVENT_QUIT) running = false;
-            if (e.type == SDL_EVENT_GAMEPAD_ADDED) { if (SDL_Gamepad* g = SDL_OpenGamepad(RG_EV_PAD_WHICH(e))) pads.push_back(g); }
+            if (e.type == SDL_EVENT_GAMEPAD_ADDED) { if (SDL_Gamepad* g = SDL_OpenGamepad(RG_EV_PAD_WHICH(e))) { pads.push_back(g); std::fprintf(stderr, "gamepad %zu: %s\n", pads.size(), SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "?"); } }
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
                 for (size_t i = 0; i < pads.size(); i++)
                     if (SDL_GetGamepadID(pads[i]) == RG_EV_PAD_WHICH(e)) { SDL_CloseGamepad(pads[i]); pads.erase(pads.begin() + (long)i); break; }

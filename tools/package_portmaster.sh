@@ -7,7 +7,7 @@ bin="${1:?usage: package_portmaster.sh path/to/aarch64/replicantgaiden [out_dir]
 if command -v file >/dev/null; then file "$bin" | grep -qi 'aarch64' || echo "warning: $bin does not look like an aarch64 binary" >&2; fi
 rm -rf "$out/ReplicantGaiden"; mkdir -p "$out/ReplicantGaiden/replicantgaiden/conf"
 cp "$here/ports/portmaster/ReplicantGaiden.sh" "$out/ReplicantGaiden/"
-cp "$here/ports/portmaster/replicantgaiden.gptk" "$bin" "$out/ReplicantGaiden/replicantgaiden/"
+cp "$here/ports/portmaster/replicantgaiden.gptk" "$here/ports/portmaster/gamecontrollerdb.txt" "$bin" "$out/ReplicantGaiden/replicantgaiden/"
 cp "$here/THIRD_PARTY_LICENSES.md" "$here/README.md" "$out/ReplicantGaiden/replicantgaiden/"
 printf 'Put your own dariusg.zip (MAME romset) in this folder.\n' > "$out/ReplicantGaiden/replicantgaiden/PUT_dariusg.zip_HERE.txt"
 # PortMaster zips have the launcher script and the game folder at the archive root (extracted into ports/).

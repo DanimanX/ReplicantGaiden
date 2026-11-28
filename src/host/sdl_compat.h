@@ -149,6 +149,7 @@ static inline void SDL_RenderDebugTextFormat(SDL_Renderer* r, float x, float y, 
 static inline SDL_JoystickID SDL_GetGamepadID(SDL_Gamepad* g) { return SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g)); }
 static inline SDL_Gamepad* SDL_OpenGamepad(int index) { return SDL_GameControllerOpen(index); }
 static inline void SDL_CloseGamepad(SDL_Gamepad* g) { SDL_GameControllerClose(g); }
+static inline const char* SDL_GetGamepadName(SDL_Gamepad* g) { return SDL_GameControllerName(g); }
 static inline Uint8 SDL_GetGamepadButton(SDL_Gamepad* g, SDL_GamepadButton b) { return SDL_GameControllerGetButton(g, b); }
 static inline Sint16 SDL_GetGamepadAxis(SDL_Gamepad* g, SDL_GamepadAxis a) { return SDL_GameControllerGetAxis(g, a); }
 
