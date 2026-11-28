@@ -12,6 +12,7 @@ struct Settings {
     bool linear = false;
     bool show_fps = false;
     bool fullscreen = false;
+    int volume = 100;       // 0..100
     void load(const char* path) {
         FILE* f = std::fopen(path, "r");
         if (!f) return;
@@ -27,18 +28,20 @@ struct Settings {
             else if (k == "aspect") aspect = std::atoi(v);
             else if (k == "linear") linear = std::atoi(v) != 0;
             else if (k == "show_fps") show_fps = std::atoi(v) != 0;
+            else if (k == "volume") volume = std::atoi(v);
             else if (k == "fullscreen") fullscreen = std::atoi(v) != 0;
         }
         std::fclose(f);
         if (render_scale < 1 || render_scale > 4) render_scale = 1;
         if (window_scale < 1 || window_scale > 8) window_scale = 3;
+        if (volume < 0 || volume > 100) volume = 100;
         if (aspect < 0 || aspect > 2) aspect = 0;
     }
     void save(const char* path) const {
         FILE* f = std::fopen(path, "w");
         if (!f) return;
-        std::fprintf(f, "# ReplicantGaiden settings\nrom=%s\nwindow_scale=%d\nrender_scale=%d\naspect=%d\nlinear=%d\nshow_fps=%d\nfullscreen=%d\n",
-                     rom.c_str(), window_scale, render_scale, aspect, linear, show_fps, fullscreen);
+        std::fprintf(f, "# ReplicantGaiden settings\nrom=%s\nwindow_scale=%d\nrender_scale=%d\naspect=%d\nlinear=%d\nshow_fps=%d\nfullscreen=%d\nvolume=%d\n",
+                     rom.c_str(), window_scale, render_scale, aspect, linear, show_fps, fullscreen, volume);
         std::fclose(f);
     }
 };

@@ -14,6 +14,23 @@ extern "C" {
 
 static f3_machine_t M;
 
+// MAME draws sprites from the list captured at the previous screen update (Darius Gaiden: sprite_lag 2),
+// so keep a short history of sprite RAM, one entry per emulated frame.
+struct SpriteHistory {
+    static constexpr int N = 4;
+    uint8_t buf[N][0x10000];
+    int head = 0;
+    bool primed = false;
+    void push(const uint8_t* cur) {
+        head = (head + 1) % N;
+        std::memcpy(buf[head], cur, 0x10000);
+        if (!primed) { for (int i = 0; i < N; i++) std::memcpy(buf[i], cur, 0x10000); primed = true; }
+    }
+    const uint8_t* lagged(int lag) const { return buf[(head - lag + N * 4) % N]; }
+};
+static SpriteHistory SH;
+static int sprite_lag() { const char* e = getenv("RG_SPRLAG"); return e ? atoi(e) : 2; }  // Darius Gaiden: sprite_lag 2
+
 static std::string find_rom(const Settings& s, int argc, char** argv) {
     for (int i = 1; i < argc; i++)
         if (argv[i][0] != '-' && std::strstr(argv[i], ".zip")) return argv[i];
@@ -55,6 +72,9 @@ int main(int argc, char** argv) {
         for (int j = 1; j + 1 < argc; j++) {
             Press pr; if (std::strcmp(argv[j], "--press") == 0 && std::sscanf(argv[j + 1], "%c:%d-%d", &pr.k, &pr.a, &pr.b) == 3) presses.push_back(pr);
         }
+        const char* wavpath = nullptr;
+        for (int j = 1; j + 1 < argc; j++) if (std::strcmp(argv[j], "--wav") == 0) wavpath = argv[j + 1];
+        std::vector<int16_t> wav; double aacc = 0;
         for (int f = 0; f < n; f++) {
             M.in0 = 0xFFFF; M.in1 = 0xFFFF; M.coin_pins = 0xFE;
             for (auto& pr : presses) {
@@ -72,12 +92,33 @@ int main(int argc, char** argv) {
                 }
             }
             f3_run_frame(&M);
+            SH.push(M.spr);
+            if (wavpath) {
+                aacc += (double)(int)EN_OUTPUT_HZ / 58.94;
+                int want = (int)aacc; aacc -= want;
+                size_t at = wav.size(); wav.resize(at + (size_t)want * 2);
+                int got = f3_audio_render(&M, wav.data() + at, want);
+                wav.resize(at + (size_t)got * 2);
+                if (got < want) wav.resize(at + (size_t)want * 2, 0);
+            }
+        }
+        if (wavpath) {
+            FILE* w = std::fopen(wavpath, "wb");
+            if (w) {
+                uint32_t dlen = (uint32_t)(wav.size() * 2), rate = EN_OUTPUT_HZ, br = rate * 4, riff = 36 + dlen;
+                uint16_t fmt = 1, ch = 2, ba = 4, bits = 16; uint32_t fl = 16;
+                std::fwrite("RIFF", 1, 4, w); std::fwrite(&riff, 4, 1, w); std::fwrite("WAVEfmt ", 1, 8, w);
+                std::fwrite(&fl, 4, 1, w); std::fwrite(&fmt, 2, 1, w); std::fwrite(&ch, 2, 1, w);
+                std::fwrite(&rate, 4, 1, w); std::fwrite(&br, 4, 1, w); std::fwrite(&ba, 2, 1, w); std::fwrite(&bits, 2, 1, w);
+                std::fwrite("data", 1, 4, w); std::fwrite(&dlen, 4, 1, w); std::fwrite(wav.data(), 2, wav.size(), w);
+                std::fclose(w);
+            }
         }
         std::vector<uint32_t> img((size_t)F3V_WIDTH * F3V_HEIGHT * sc * sc);
         f3v_inputs_t in = {};
         in.tilemap = M.rs.tilemap; in.tilemap_hi = M.rs.tilemap_hi;
         in.sprites = M.rs.sprites; in.sprites_hi = M.rs.sprites_hi;
-        in.pal = M.pal; in.spr = M.spr; in.pf = M.pf; in.text = M.text; in.chr = M.chr;
+        in.pal = M.pal; in.spr = SH.lagged(sprite_lag()); in.pf = M.pf; in.text = M.text; in.chr = M.chr;
         in.line = M.line; in.pivot = M.pivot; in.ctrl = M.vc;
         f3v_render(&in, img.data(), sc);
         FILE* o = std::fopen(argv[i + 2], "wb");
@@ -89,7 +130,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
@@ -100,6 +141,13 @@ int main(int argc, char** argv) {
     SDL_SetRenderVSync(ren, 0);
     if (st.fullscreen) SDL_SetWindowFullscreen(win, true);
 
+    SDL_AudioSpec spec{SDL_AUDIO_S16, 2, EN_OUTPUT_HZ};
+    SDL_AudioStream* astream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    if (astream) SDL_ResumeAudioStreamDevice(astream);
+    else std::fprintf(stderr, "audio unavailable: %s\n", SDL_GetError());
+    double audio_acc = 0;
+    std::vector<int16_t> abuf;
+
     int tex_scale = 0;
     SDL_Texture* tex = nullptr;
     std::vector<uint32_t> pix;
@@ -109,7 +157,7 @@ int main(int argc, char** argv) {
     double acc = 0;
     const double frame_ns = 1e9 / 58.94;
     double fps = 0; int fps_frames = 0; Uint64 fps_t = last;
-    const int NITEMS = 5;
+    const int NITEMS = 6;
 
     while (running) {
         SDL_Event e;
@@ -130,7 +178,8 @@ int main(int argc, char** argv) {
                         if (sel == 1) st.aspect = (st.aspect + d + 3) % 3;
                         if (sel == 2) st.linear = !st.linear;
                         if (sel == 3) st.show_fps = !st.show_fps;
-                        if (sel == 4) { st.save("settings.ini"); menu = false; }
+                        if (sel == 4) st.volume = SDL_clamp(st.volume + (k == SDLK_RETURN ? 0 : d * 10), 0, 100);
+                        if (sel == 5) { st.save("settings.ini"); menu = false; }
                     }
                 }
             }
@@ -154,7 +203,18 @@ int main(int argc, char** argv) {
         bool ran = false;
         while (acc >= frame_ns) {
             acc -= frame_ns;
-            if (!paused && !menu) { f3_run_frame(&M); ran = true; fps_frames++; }
+            if (!paused && !menu) {
+                f3_run_frame(&M); SH.push(M.spr); ran = true; fps_frames++;
+                audio_acc += (double)(int)EN_OUTPUT_HZ / 58.94;
+                int want = (int)audio_acc; audio_acc -= want;
+                abuf.assign((size_t)want * 2, 0);
+                int got = f3_audio_render(&M, abuf.data(), want);
+                if (astream && got > 0) {
+                    for (int16_t& v : abuf) v = (int16_t)(v * st.volume / 100);
+                    if (SDL_GetAudioStreamQueued(astream) < EN_OUTPUT_HZ / 5 * 4)   // keep latency under ~200 ms
+                        SDL_PutAudioStreamData(astream, abuf.data(), got * 4);
+                }
+            }
         }
         if (now - fps_t > 1000000000ull) { fps = fps_frames * 1e9 / (double)(now - fps_t); fps_frames = 0; fps_t = now; }
 
@@ -170,7 +230,7 @@ int main(int argc, char** argv) {
             f3v_inputs_t in = {};
             in.tilemap = M.rs.tilemap; in.tilemap_hi = M.rs.tilemap_hi;
             in.sprites = M.rs.sprites; in.sprites_hi = M.rs.sprites_hi;
-            in.pal = M.pal; in.spr = M.spr; in.pf = M.pf; in.text = M.text; in.chr = M.chr;
+            in.pal = M.pal; in.spr = SH.lagged(sprite_lag()); in.pf = M.pf; in.text = M.text; in.chr = M.chr;
             in.line = M.line; in.pivot = M.pivot; in.ctrl = M.vc;
             f3v_render(&in, pix.data(), tex_scale);
             SDL_UpdateTexture(tex, nullptr, pix.data(), F3V_WIDTH * tex_scale * 4);
@@ -194,26 +254,28 @@ int main(int argc, char** argv) {
         if (menu) {
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(ren, 0, 0, 0, 200);
-            SDL_FRect box{w / 2 - 190, h / 2 - 90, 380, 180};
+            SDL_FRect box{w / 2 - 190, h / 2 - 100, 380, 200};
             SDL_RenderFillRect(ren, &box);
             static const char* aspects[] = {"4:3 original", "Integer", "Stretch"};
-            char line[5][64];
+            char line[6][64];
             std::snprintf(line[0], 64, "Internal resolution: %dx (%dx%d)", st.render_scale, F3V_WIDTH * st.render_scale, F3V_HEIGHT * st.render_scale);
             std::snprintf(line[1], 64, "Aspect: %s", aspects[st.aspect]);
             std::snprintf(line[2], 64, "Filter: %s", st.linear ? "Bilinear" : "Nearest");
             std::snprintf(line[3], 64, "FPS overlay: %s", st.show_fps ? "On" : "Off");
-            std::snprintf(line[4], 64, "Save settings and close");
+            std::snprintf(line[4], 64, "Volume: %d%%", st.volume);
+            std::snprintf(line[5], 64, "Save settings and close");
             SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
-            SDL_RenderDebugText(ren, w / 2 - 170, h / 2 - 76, "ReplicantGaiden  -  Esc/Tab: close");
+            SDL_RenderDebugText(ren, w / 2 - 170, h / 2 - 86, "ReplicantGaiden  -  Esc/Tab: close");
             for (int i = 0; i < NITEMS; i++) {
                 SDL_SetRenderDrawColor(ren, i == sel ? 255 : 170, i == sel ? 220 : 170, i == sel ? 60 : 170, 255);
-                SDL_RenderDebugTextFormat(ren, w / 2 - 170, h / 2 - 40 + i * 20, "%s %s", i == sel ? ">" : " ", line[i]);
+                SDL_RenderDebugTextFormat(ren, w / 2 - 170, h / 2 - 50 + i * 20, "%s %s", i == sel ? ">" : " ", line[i]);
             }
         }
         SDL_RenderPresent(ren);
         SDL_Delay(1);
     }
     f3_eeprom_save(&M, "eeprom.nv");
+    if (astream) SDL_DestroyAudioStream(astream);
     st.fullscreen = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
     st.save("settings.ini");
     f3_free(&M);
