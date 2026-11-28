@@ -31,7 +31,7 @@ void es5510_init(es5510_t *esp)
     esp->halt_pin = true;
 }
 
-static uint32_t reg_read(const es5510_t *esp, unsigned reg)
+static uint32_t reg_read_slow(const es5510_t *esp, unsigned reg)
 {
     if (reg < 192)
         return esp->gpr[reg];
@@ -55,7 +55,7 @@ static uint32_t reg_read(const es5510_t *esp, unsigned reg)
     }
 }
 
-static void reg_write(es5510_t *esp, unsigned reg, uint32_t value)
+static void reg_write_slow(es5510_t *esp, unsigned reg, uint32_t value)
 {
     value &= MASK24;
     if (reg < 192) {
@@ -88,6 +88,20 @@ static void reg_write(es5510_t *esp, unsigned reg, uint32_t value)
     case 250: esp->ccr = (value >> 16) & FLAG_MASK; break;
     case 251: esp->cmr = (value >> 16) & (FLAG_MASK | NOT); break;
     }
+}
+
+/* General-purpose registers are by far the common case (hundreds of accesses per sample): keep them inline. */
+static inline __attribute__((always_inline)) uint32_t reg_read(const es5510_t *esp, unsigned reg)
+{
+    return reg < 192 ? esp->gpr[reg] : reg_read_slow(esp, reg);
+}
+
+static inline __attribute__((always_inline)) void reg_write(es5510_t *esp, unsigned reg, uint32_t value)
+{
+    if (reg < 192)
+        esp->gpr[reg] = value & MASK24;
+    else
+        reg_write_slow(esp, reg, value);
 }
 
 uint8_t es5510_host_read(const es5510_t *esp, unsigned reg)
@@ -250,7 +264,11 @@ static void step(es5510_t *esp)
     unsigned offset = esp->gpr[pc];
     unsigned address = offset;
     switch (ram_mode) {
-    case 0: case 1: case 5: address = (esp->base_delay + offset) % (esp->length + esp->mem_increment); break;
+    case 0: case 1: case 5: {
+        const unsigned sum = (unsigned)esp->base_delay + offset, modulus = esp->length + esp->mem_increment;
+        address = sum < modulus ? sum : sum % modulus;     /* the delay pointer is normally already inside the line */
+        break;
+    }
     case 2: case 3: address += esp->base_a; break;
     case 4: address += esp->base_b; break;
     }
@@ -265,7 +283,9 @@ static void step(es5510_t *esp)
         int64_t product = (int64_t)signed24(esp->mac.c) * signed24(esp->mac.d) * (1 << esp->mul_shift);
         esp->machl = product + (esp->mac.accumulate ? esp->machl : 0);
         esp->mac_overflow = esp->machl < -(INT64_C(1) << 47) || esp->machl >= (INT64_C(1) << 47);
-        write_result(esp, esp->mac.destination, esp->mac.reg, reg_read(esp, 243));
+        /* register 243 (MACH) read inline: the same value reg_read(esp, 243) returns */
+        write_result(esp, esp->mac.destination, esp->mac.reg,
+                     esp->mac_overflow ? (esp->machl < 0 ? SIGN24 : MAX24) : (uint32_t)(esp->machl >> 24) & MASK24);
     }
     esp->mac = (es5510_mac_t){ .reg = instruction >> 32, .destination = select[operands].mac_dest,
                               .write = !skip, .accumulate = (instruction & 0x40) != 0 };

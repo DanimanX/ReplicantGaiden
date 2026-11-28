@@ -59,6 +59,7 @@ void rg_nb_eeprom_advance(uint32_t ns) { if (!suppress_mmio) rg_eeprom_advance(&
 /* ---------------------------------------------------------------- tables, stats */
 #define IDX_SIZE 0x100000
 static uint16_t *hook_idx;                    /* (PC >> 1) -> table index + 1 */
+static uint8_t *hook_bits;                    /* 1 bit per (PC >> 1): is there a hook? 128 KB, stays in cache (hook_idx is 2 MB) */
 typedef struct {
     unsigned long long calls, bail, mmio_dirty, verified, mism;
     unsigned long long cycles;               /* verify: interpreter cycles spent in verified calls */
@@ -198,6 +199,9 @@ int f3_native_verify_pending(void) { return V.active; }
 
 /* ---------------------------------------------------------------- the hook */
 static void rg_hook(unsigned pc) {
+    /* The instruction hook is global to Musashi: the Taito EN sound 68000 (about 40 % of all executed instructions) runs through
+       it too. Its PCs are unrelated to the main CPU's routines, so it must never look anything up here. */
+    if (en_musashi_active()) return;
     if (V.active) {
         if (++V.steps > 4000000ull) { fprintf(stderr, "VERIFY TIMEOUT %06X\n", V.e->addr); G->mmio_hook = NULL; free(V.post_ram); V.post_ram = NULL; V.active = 0; return; }
         uint32_t sp = m68k_get_reg(NULL, M68K_REG_A7);
@@ -207,6 +211,7 @@ static void rg_hook(unsigned pc) {
         return;
     }
     if (pc >= 0x200000) return;
+    if (!(hook_bits[pc >> 4] & (1u << ((pc >> 1) & 7)))) return;
     unsigned idx = hook_idx[pc >> 1];
     if (!idx) return;
     const rg_native_entry_t *e = &rg_native_table[idx - 1];
@@ -258,6 +263,7 @@ void f3_native_enable(f3_machine_t *m, int verify) {
     G = m; g_verify = verify;
     g_fm = rg_native_fm();
     hook_idx = (uint16_t *)calloc(IDX_SIZE, sizeof(uint16_t));
+    hook_bits = (uint8_t *)calloc(IDX_SIZE / 8, 1);
     est = (estat_t *)calloc(rg_native_count + 1, sizeof *est);
     if (verify && !pre_ram) pre_ram = (uint8_t *)malloc(RAM_TOTAL);
     gst.hooked = 0;
@@ -265,6 +271,7 @@ void f3_native_enable(f3_machine_t *m, int verify) {
         const rg_native_entry_t *e = &rg_native_table[i];
         if (e->addr >= 0x200000 || !allowed(e->addr)) continue;
         hook_idx[e->addr >> 1] = (uint16_t)(i + 1);
+        hook_bits[e->addr >> 4] |= (uint8_t)(1u << ((e->addr >> 1) & 7));
         gst.hooked++;
     }
     m68k_set_instr_hook_callback(rg_hook);

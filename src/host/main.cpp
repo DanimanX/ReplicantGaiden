@@ -1,7 +1,7 @@
 // ReplicantGaiden host: window, input, pacing, settings, in-game menu.
-#include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h>
+#include "sdl_compat.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <condition_variable>
@@ -20,6 +20,21 @@ extern "C" {
 #include "settings.h"
 #ifndef RG_VERSION
 #define RG_VERSION "dev"
+#endif
+
+#ifdef __linux__
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+// Per-thread nice value (Linux threads are schedulable entities with their own nice). Emulation must never lose CPU to the
+// renderer: a dropped video frame costs one picture, a late emulation frame slows the game and starves the audio.
+static void rg_thread_nice(int n) {
+    const char* e = std::getenv("RG_NICE");
+    if (e && std::atoi(e) == 0) return;               // RG_NICE=0: leave priorities alone
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), n);   // raising priority needs root/CAP_SYS_NICE; failure is harmless
+}
+#else
+static void rg_thread_nice(int) {}
 #endif
 
 static f3_machine_t M;
@@ -75,6 +90,7 @@ public:
     double last_render_ms() { std::lock_guard<std::mutex> l(mu_); return last_ms_; }
 private:
     void run() {
+        rg_thread_nice(5);                            // the renderer yields to emulation; its band threads inherit this
         std::vector<uint32_t> back;
         for (;;) {
             int scale;
@@ -194,6 +210,8 @@ int main(int argc, char** argv) {
         const bool bench = std::getenv("RG_BENCH") != nullptr;   // time f3v_render every frame at this scale
         std::vector<uint32_t> bimg; double bsum = 0, bmax = 0; int bn = 0;
         if (bench) bimg.resize((size_t)F3V_WIDTH * F3V_HEIGHT * sc * sc);
+        rg_prof_on = std::getenv("RG_PROF") != nullptr;
+        const unsigned long long prof_t0 = rg_prof_now();
         for (int f = 0; f < n; f++) {
             M.in0 = 0xFFFF; M.in1 = 0xFFFF; M.coin_pins = 0xFE;
             for (auto& pr : presses) {
@@ -244,6 +262,13 @@ int main(int argc, char** argv) {
                 std::fclose(w);
             }
         }
+        if (rg_prof_on) {
+            const double fr = (double)n;
+            std::fprintf(stderr, "prof per frame (ms): main CPU %.2f | en_run %.2f (sound CPU %.2f, sync_audio %.2f = ES5505 %.2f + ES5510 %.2f) | total frame loop %.2f\n",
+                         (double)rg_prof_ns[0] / 1e6 / fr, (double)rg_prof_ns[1] / 1e6 / fr, (double)rg_prof_ns[2] / 1e6 / fr,
+                         (double)rg_prof_ns[3] / 1e6 / fr, (double)rg_prof_ns[4] / 1e6 / fr, (double)rg_prof_ns[5] / 1e6 / fr,
+                         (double)(rg_prof_now() - prof_t0) / 1e6 / fr);
+        }
         if (bench && bn) std::fprintf(stderr, "render x%d: %d frames, avg %.2f ms, max %.2f ms\n", sc, bn, bsum / bn, bmax);
         std::vector<uint32_t> img((size_t)F3V_WIDTH * F3V_HEIGHT * sc * sc);
         f3v_inputs_t in = {};
@@ -279,8 +304,10 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--renderer") && i + 1 < argc) renderer_pref = argv[++i];
     }
     if (handheld) { st.fullscreen = true; if (renderer_pref == "auto") renderer_pref = "opengles2,vulkan,software"; }
+    // Fullscreen from the start (not after the fact): on fbdev/Mali handhelds a window bigger than the panel makes every
+    // swap pay for a scaled surface.
     SDL_Window* win = SDL_CreateWindow("ReplicantGaiden " RG_VERSION, 320 * st.window_scale * 4 / 3 * 1, 240 * st.window_scale,
-                                       SDL_WINDOW_RESIZABLE);
+                                       SDL_WINDOW_RESIZABLE | (st.fullscreen ? RG_WINDOW_FULLSCREEN : 0));
     SDL_Renderer* ren = nullptr;
     if (win) {
         // Try each requested driver in order; a driver the build/GPU lacks just falls through to the next.
@@ -298,14 +325,17 @@ int main(int argc, char** argv) {
     }
     if (!ren) { std::fprintf(stderr, "window failed: %s\n", SDL_GetError()); return 1; }
     const char* renderer_name = SDL_GetRendererName(ren);
-    std::fprintf(stderr, "video driver %s, renderer %s\n", SDL_GetCurrentVideoDriver(), renderer_name ? renderer_name : "?");
+    {
+        int cw = 0, ch = 0, ow0 = 0, oh0 = 0;
+        SDL_GetWindowSize(win, &cw, &ch); SDL_GetCurrentRenderOutputSize(ren, &ow0, &oh0);
+        std::fprintf(stderr, "video driver %s, renderer %s, window %dx%d, output %dx%d\n", SDL_GetCurrentVideoDriver(),
+                     renderer_name ? renderer_name : "?", cw, ch, ow0, oh0);
+    }
     SDL_SetRenderVSync(ren, handheld ? 1 : 0);
     if (st.fullscreen) SDL_SetWindowFullscreen(win, true);
 
-    SDL_AudioSpec spec{SDL_AUDIO_S16, 2, EN_OUTPUT_HZ};
-    SDL_AudioStream* astream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-    if (astream) SDL_ResumeAudioStreamDevice(astream);
-    else std::fprintf(stderr, "audio unavailable: %s\n", SDL_GetError());
+    SDL_AudioStream* astream = rg_audio_open((int)EN_OUTPUT_HZ);
+    if (!astream) std::fprintf(stderr, "audio unavailable: %s\n", SDL_GetError());
     double audio_acc = 0;
     std::vector<int16_t> abuf;
 
@@ -314,14 +344,11 @@ int main(int argc, char** argv) {
     SDL_Texture* tex = nullptr;
     std::vector<uint32_t> pix;
     AsyncRender* avideo = nullptr;
-    bool need_submit = true;
     bool menu = false; int sel = 0;
     bool running = true, paused = false;
-    Uint64 last = SDL_GetTicksNS();
-    double acc = 0;
     const double frame_ns = 1e9 / 58.94;
-    double fps = 0; int fps_frames = 0; Uint64 fps_t = last;
-    const int NITEMS = 6;
+    double fps = 0; Uint64 fps_t = SDL_GetTicksNS();
+    const int NITEMS = 7;
     int notice_frames = 480;
     struct AudioStats {
         bool ctrl = true, started = false;
@@ -351,6 +378,7 @@ int main(int argc, char** argv) {
             if (sel == 3) st.show_fps = !st.show_fps;
             if (sel == 4) st.volume = SDL_clamp(st.volume + (k == SDLK_RETURN ? 0 : d * 10), 0, 100);
             if (sel == 5) { st.save("settings.ini"); menu = false; }
+            if (sel == 6) { st.save("settings.ini"); running = false; }
         }
     };
     // Gamepad menu: Select+Start toggles it (Guide is captured by Steam). Back alone = coin, but only on release and only if
@@ -362,19 +390,141 @@ int main(int argc, char** argv) {
         return -1;
     };
 
+    if (std::getenv("RG_PRESENT_BENCH")) {   // dev aid: how long does present() take on this GPU/driver stack, per configuration?
+        SDL_Texture* bt = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, F3V_WIDTH, F3V_HEIGHT);
+        std::vector<uint32_t> bp((size_t)F3V_WIDTH * F3V_HEIGHT, 0xFF8040FFu);
+        // present() timing for a few phase offsets: sleep `dly` ms after each present before drawing the next frame
+        for (int cfg = 0; cfg < 10; cfg++) {
+            const bool vs = cfg < 8 ? true : false;
+            const double dly = cfg < 8 ? cfg * 2.0 : (cfg == 8 ? 0.0 : 8.0);
+            SDL_SetRenderVSync(ren, vs ? 1 : 0);
+            double sum = 0, mx = 0; int slow = 0; const int N = 240;
+            Uint64 t0 = SDL_GetTicksNS();
+            for (int i = 0; i < N; i++) {
+                SDL_Event be; while (SDL_PollEvent(&be)) {}
+                bp[(size_t)(i * 7) % bp.size()] ^= 0xFFFFFF00u; SDL_UpdateTexture(bt, nullptr, bp.data(), F3V_WIDTH * 4);
+                SDL_SetRenderDrawColor(ren, 0, 0, 0, 255); SDL_RenderClear(ren);
+                SDL_FRect d{0, 0, 720, 480};
+                SDL_RenderTexture(ren, bt, nullptr, &d);
+                Uint64 tp0 = SDL_GetTicksNS();
+                SDL_RenderPresent(ren);
+                double ms = (double)(SDL_GetTicksNS() - tp0) / 1e6;
+                sum += ms; mx = std::max(mx, ms); if (ms > 25.0) slow++;
+                if (dly > 0) SDL_DelayNS((Uint64)(dly * 1e6));
+            }
+            double tot = (double)(SDL_GetTicksNS() - t0) / 1e6;
+            std::fprintf(stderr, "present bench: vsync %d delay-after-present %.0f ms -> %.1f fps, present avg %.1f ms max %.1f, >25ms: %d/%d\n",
+                         vs, dly, N * 1000.0 / tot, sum / N, mx, slow, N);
+        }
+        SDL_DestroyTexture(bt);
+        return 0;
+    }
+    // Emulation runs on its own thread, paced by the wall clock (58.94 Hz), so a vsync-blocked present() on the main thread
+    // can never stall it. The main thread owns SDL events/input/presentation; they meet through the atomics below, the
+    // audio device (thread-safe) and AsyncRender (mutex). `M` and the sprite history belong to the emulation thread.
+    std::atomic<uint32_t> in_a{0xFFFFFFFFu};          // in0 | in1 << 16 (active low), already masked while the menu is open
+    std::atomic<int> coin_a{0xFE}, vol_a{st.volume}, scale_a{st.render_scale}, ring_a{0}, fps_frames_a{0};
+    std::atomic<bool> emu_idle{false}, emu_quit{false}, resubmit_a{true};
+    std::mutex smu;                                  // guards `as` and ph_emu, which the main thread reads for the log line
+    avideo = new AsyncRender(M);
+    // RG_PRESS="5:100-110,1:300-310,z:400-4000": scripted input by emulated frame number (device tests without a pad)
+    struct AutoPress { char k; int a, b; };
+    std::vector<AutoPress> autopress;
+    if (const char* ap = std::getenv("RG_PRESS")) {
+        std::string spec = ap; size_t pos = 0;
+        while (pos < spec.size()) {
+            size_t c = spec.find(',', pos);
+            std::string item = spec.substr(pos, c == std::string::npos ? std::string::npos : c - pos);
+            pos = c == std::string::npos ? spec.size() : c + 1;
+            AutoPress pr;
+            if (std::sscanf(item.c_str(), "%c:%d-%d", &pr.k, &pr.a, &pr.b) == 3) autopress.push_back(pr);
+        }
+    }
+    std::thread emu_th([&] {
+        rg_thread_nice(-8);
+        Uint64 last = SDL_GetTicksNS();
+        double acc = 0;
+        bool pending = true;                          // a video snapshot still has to be handed to the render thread
+        while (!emu_quit.load()) {
+            const Uint64 now = SDL_GetTicksNS();
+            acc += (double)(now - last); last = now;
+            if (acc > frame_ns * 5) acc = frame_ns * 5;
+            if (emu_idle.load()) acc = 0;             // menu / pause: nothing runs, nothing to catch up on
+            bool ran = false;
+            while (acc >= frame_ns) {
+                acc -= frame_ns;
+                const uint32_t iv = in_a.load();
+                M.in0 = (uint16_t)iv; M.in1 = (uint16_t)(iv >> 16); M.coin_pins = (uint8_t)coin_a.load();
+                for (const AutoPress& pr : autopress) {
+                    if ((int)M.frame < pr.a || (int)M.frame > pr.b) continue;
+                    switch (pr.k) {
+                    case '5': M.coin_pins &= (uint8_t)~0x10; break;
+                    case '1': M.in0 &= (uint16_t)~(1u << 12); break;
+                    case '2': M.in0 &= (uint16_t)~(1u << 13); break;
+                    case 'z': M.in0 &= (uint16_t)~(1u << 0); break;
+                    case 'x': M.in0 &= (uint16_t)~(1u << 1); break;
+                    case 'u': M.in1 &= (uint16_t)~(1u << 0); break;
+                    case 'd': M.in1 &= (uint16_t)~(1u << 1); break;
+                    case 'l': M.in1 &= (uint16_t)~(1u << 2); break;
+                    case 'r': M.in1 &= (uint16_t)~(1u << 3); break;
+                    }
+                }
+                f3_run_frame(&M); SH.push(M.spr); ran = true; fps_frames_a.fetch_add(1);
+                audio_acc += (double)(int)EN_OUTPUT_HZ / 58.94;
+                int want = (int)audio_acc; audio_acc -= want;
+                abuf.assign((size_t)want * 2, 0);
+                int got = f3_audio_render(&M, abuf.data(), want);
+                if (astream && got > 0) {
+                    const int vol = vol_a.load();
+                    for (int16_t& v : abuf) v = (int16_t)(v * vol / 100);
+                    const int queued = SDL_GetAudioStreamQueued(astream);      // bytes, 4 per stereo frame
+                    const double q_ms = queued / 4.0 * 1000.0 / (double)(int)EN_OUTPUT_HZ;
+                    std::lock_guard<std::mutex> l(smu);
+                    if (as.ctrl) {
+                        // The emulation clock (system timer) and the audio device clock drift apart. Instead of dropping or
+                        // starving, nudge the playback rate (+-1 %, inaudible) so the queue stays near the target.
+                        double want_ratio = 1.0 + 0.02 * ((q_ms - as.target_ms) / as.target_ms);
+                        want_ratio = SDL_clamp(want_ratio, 0.99, 1.01);
+                        as.ratio += (want_ratio - as.ratio) * 0.05;
+                        SDL_SetAudioStreamFrequencyRatio(astream, (float)as.ratio);
+                    }
+                    if (queued == 0 && as.started) as.underruns++;
+                    if (q_ms > as.cap_ms) as.drops++;
+                    else { SDL_PutAudioStreamData(astream, abuf.data(), got * 4); as.started = true; }
+                    as.sum_ms += q_ms; as.n++; as.min_ms = std::min(as.min_ms, q_ms); as.max_ms = std::max(as.max_ms, q_ms);
+                }
+                // Hand the picture over after every frame, not once per loop pass: when a frame costs more than its period the
+                // thread emulates 2-3 in a row, and showing only the last would cut the displayed rate to a third.
+                pending = !avideo->submit(SH.lagged(sprite_lag()), scale_a.load());
+            }
+            if (ran) {
+                { std::lock_guard<std::mutex> l(smu); ph_emu.add((double)(SDL_GetTicksNS() - now) / 1e6); }
+                ring_a.store(f3_audio_pending(&M));
+            }
+            if (pending || resubmit_a.exchange(false))
+                pending = !avideo->submit(SH.lagged(sprite_lag()), scale_a.load());   // dropped (and retried) while the render thread is busy
+            // Time left until the next frame is due: what is still in `acc` minus the time this iteration already spent.
+            const double rem = frame_ns - acc - (double)(SDL_GetTicksNS() - now);
+            SDL_DelayNS(rem > 2.0e6 ? (Uint64)(rem - 1.0e6) : (Uint64)2.0e5);
+        }
+    });
+
+    bool first_draw = true;
     while (running) {
         SDL_Event e;
+        bool had_event = false;
         while (SDL_PollEvent(&e)) {
+            had_event = true;
             if (e.type == SDL_EVENT_QUIT) running = false;
-            if (e.type == SDL_EVENT_GAMEPAD_ADDED) { if (SDL_Gamepad* g = SDL_OpenGamepad(e.gdevice.which)) pads.push_back(g); }
+            if (e.type == SDL_EVENT_GAMEPAD_ADDED) { if (SDL_Gamepad* g = SDL_OpenGamepad(RG_EV_PAD_WHICH(e))) { pads.push_back(g); std::fprintf(stderr, "gamepad %zu: %s\n", pads.size(), SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "?"); } }
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
                 for (size_t i = 0; i < pads.size(); i++)
-                    if (SDL_GetGamepadID(pads[i]) == e.gdevice.which) { SDL_CloseGamepad(pads[i]); pads.erase(pads.begin() + (long)i); break; }
+                    if (SDL_GetGamepadID(pads[i]) == RG_EV_PAD_WHICH(e)) { SDL_CloseGamepad(pads[i]); pads.erase(pads.begin() + (long)i); break; }
             }
             if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
                 const bool down = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-                const int bi = e.gbutton.button;
-                const int pi = pad_index(e.gbutton.which);
+                const int bi = RG_EV_BTN(e);
+                const int pi = pad_index(RG_EV_BTN_WHICH(e));
                 SDL_Gamepad* g = pi >= 0 ? pads[(size_t)pi] : nullptr;
                 if (down && bi == SDL_GAMEPAD_BUTTON_GUIDE) menu = !menu;
                 if (g && down && (bi == SDL_GAMEPAD_BUTTON_START || bi == SDL_GAMEPAD_BUTTON_BACK) &&
@@ -396,7 +546,7 @@ int main(int argc, char** argv) {
                 }
             }
             if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
-                SDL_Keycode k = e.key.key;
+                SDL_Keycode k = RG_EV_KEY(e);
                 if (k == SDLK_ESCAPE || k == SDLK_TAB) menu = !menu;
                 else if (k == SDLK_F11) { st.fullscreen = !st.fullscreen; SDL_SetWindowFullscreen(win, st.fullscreen); }
                 else if (k == SDLK_P) paused = !paused;
@@ -404,7 +554,7 @@ int main(int argc, char** argv) {
             }
         }
         // input (active low)
-        const bool* ks = SDL_GetKeyboardState(nullptr);
+        const auto* ks = SDL_GetKeyboardState(nullptr);
         uint16_t in0 = 0xFFFF, in1 = 0xFFFF;
         auto hold = [&](uint16_t& r, int bit, bool on) { if (on && !menu) r &= (uint16_t)~(1u << bit); };
         hold(in0, 0, ks[SDL_SCANCODE_Z]);  hold(in0, 1, ks[SDL_SCANCODE_X]);
@@ -428,49 +578,20 @@ int main(int argc, char** argv) {
             hold(in0, 12 + (int)pi, b(SDL_GAMEPAD_BUTTON_START) && !b(SDL_GAMEPAD_BUTTON_BACK) && !back_used[pi]);
             if (!menu && SDL_GetTicksNS() < coin_until[pi]) coin &= (uint8_t)~(0x10 << pi);
         }
-        M.in0 = in0; M.in1 = in1;
-        M.coin_pins = (uint8_t)(coin & ~((!menu && ks[SDL_SCANCODE_5]) ? 0x10 : 0));
+        in_a.store((uint32_t)in0 | ((uint32_t)in1 << 16));
+        coin_a.store((uint8_t)(coin & ~((!menu && ks[SDL_SCANCODE_5]) ? 0x10 : 0)));
+        emu_idle.store(paused || menu);
+        vol_a.store(st.volume);
 
-        Uint64 now = SDL_GetTicksNS();
-        acc += (double)(now - last); last = now;
-        if (acc > frame_ns * 5) acc = frame_ns * 5;
-        bool ran = false;
-        Uint64 tp = SDL_GetTicksNS();
-        while (acc >= frame_ns) {
-            acc -= frame_ns;
-            if (!paused && !menu) {
-                f3_run_frame(&M); SH.push(M.spr); ran = true; fps_frames++;
-                audio_acc += (double)(int)EN_OUTPUT_HZ / 58.94;
-                int want = (int)audio_acc; audio_acc -= want;
-                abuf.assign((size_t)want * 2, 0);
-                int got = f3_audio_render(&M, abuf.data(), want);
-                if (astream && got > 0) {
-                    for (int16_t& v : abuf) v = (int16_t)(v * st.volume / 100);
-                    const int queued = SDL_GetAudioStreamQueued(astream);      // bytes, 4 per stereo frame
-                    const double q_ms = queued / 4.0 * 1000.0 / (double)(int)EN_OUTPUT_HZ;
-                    if (as.ctrl) {
-                        // The emulation clock (system timer) and the audio device clock drift apart. Instead of dropping or
-                        // starving, nudge the playback rate (+-1 %, inaudible) so the queue stays near the target.
-                        double want_ratio = 1.0 + 0.02 * ((q_ms - as.target_ms) / as.target_ms);
-                        want_ratio = SDL_clamp(want_ratio, 0.99, 1.01);
-                        as.ratio += (want_ratio - as.ratio) * 0.05;
-                        SDL_SetAudioStreamFrequencyRatio(astream, (float)as.ratio);
-                    }
-                    if (queued == 0 && as.started) as.underruns++;
-                    if (q_ms > as.cap_ms) as.drops++;
-                    else { SDL_PutAudioStreamData(astream, abuf.data(), got * 4); as.started = true; }
-                    as.sum_ms += q_ms; as.n++; as.min_ms = std::min(as.min_ms, q_ms); as.max_ms = std::max(as.max_ms, q_ms);
-                }
-            }
-        }
-        if (ran) ph_emu.add(lap(tp));
-        if (now - fps_t > 1000000000ull) { fps = fps_frames * 1e9 / (double)(now - fps_t); fps_frames = 0; fps_t = now; }
+        const Uint64 now = SDL_GetTicksNS();
+        if (now - fps_t > 1000000000ull) { fps = fps_frames_a.exchange(0) * 1e9 / (double)(now - fps_t); fps_t = now; }
         if (now - stat_t >= 10000000000ull) {        // one line every 10 s into the log
+            std::lock_guard<std::mutex> sl(smu);
             as.drops_total += as.drops; as.underruns_total += as.underruns;
             std::fprintf(stderr, "[%6.0fs] fps %.1f | audio queue ms min/avg/max %.0f/%.0f/%.0f ratio %.4f drops %llu underruns %llu (total %llu/%llu)",
                          (double)(now - t_start) / 1e9, fps, as.n ? as.min_ms : 0.0, as.n ? as.sum_ms / (double)as.n : 0.0, as.max_ms,
                          as.ratio, as.drops, as.underruns, as.drops_total, as.underruns_total);
-            std::fprintf(stderr, " | sound ring %d", f3_audio_pending(&M));
+            std::fprintf(stderr, " | sound ring %d", ring_a.load());
             std::fprintf(stderr, " | x%d shown %.1f/s ms avg/max emu %.1f/%.1f render %.1f/%.1f upload %.1f/%.1f present %.1f/%.1f",
                          st.render_scale, (double)presented * 1e9 / (double)(now - stat_t + 1),
                          ph_emu.n ? ph_emu.sum / (double)ph_emu.n : 0.0, ph_emu.max, ph_render.n ? ph_render.sum / (double)ph_render.n : 0.0, ph_render.max,
@@ -489,21 +610,24 @@ int main(int argc, char** argv) {
             tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING,
                                     F3V_WIDTH * tex_scale, F3V_HEIGHT * tex_scale);
             { std::vector<uint32_t> blank((size_t)F3V_WIDTH * F3V_HEIGHT * tex_scale * tex_scale, 0); SDL_UpdateTexture(tex, nullptr, blank.data(), F3V_WIDTH * tex_scale * 4); }
-            need_submit = true;                   // redraw at the new scale even if emulation is paused (menu)
+            scale_a.store(tex_scale);
+            resubmit_a.store(true);               // redraw at the new scale even if emulation is paused (menu)
         }
-        if (ran || need_submit) {
-            if (!avideo) avideo = new AsyncRender(M);
-            need_submit = !avideo->submit(SH.lagged(sprite_lag()), tex_scale);   // dropped (and retried) while the render thread is busy
-        }
+        bool got_new = false;
         {
             int got_scale = 0;
-            if (avideo && avideo->poll(pix, got_scale)) {
+            if (avideo->poll(pix, got_scale)) {
+                got_new = true;
                 Uint64 tu = SDL_GetTicksNS();
                 if (got_scale == tex_scale) SDL_UpdateTexture(tex, nullptr, pix.data(), F3V_WIDTH * tex_scale * 4);
                 ph_upload.add(lap(tu));
                 ph_render.add(avideo->last_render_ms());
             }
         }
+        // Present only when something changed (a new frame, the menu, a pause or a window event): with vsync on, present()
+        // blocks until the next refresh, and with it off this keeps the main thread from spinning.
+        if (!(got_new || menu || paused || had_event || first_draw)) { SDL_Delay(1); continue; }
+        first_draw = false;
         SDL_SetTextureScaleMode(tex, st.linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
@@ -545,18 +669,19 @@ int main(int argc, char** argv) {
             SDL_RenderFillRect(ren, &full);
             SDL_SetRenderScale(ren, (float)k, (float)k);
             static const char* aspects[] = {"4:3 original", "Integer", "Stretch"};
-            char line[6][80];
+            char line[7][80];
             std::snprintf(line[0], 80, "Internal resolution  < %dx (%dx%d) >", st.render_scale, F3V_WIDTH * st.render_scale, F3V_HEIGHT * st.render_scale);
             std::snprintf(line[1], 80, "Aspect  < %s >", aspects[st.aspect]);
             std::snprintf(line[2], 80, "Filter  < %s >", st.linear ? "Bilinear" : "Nearest");
             std::snprintf(line[3], 80, "FPS overlay  < %s >", st.show_fps ? "On" : "Off");
             std::snprintf(line[4], 80, "Volume  < %d%% >", st.volume);
             std::snprintf(line[5], 80, "Save settings and close");
+            std::snprintf(line[6], 80, "Quit ReplicantGaiden");
             auto centered = [&](float y, const char* t) { SDL_RenderDebugText(ren, (lw - 8.0f * (float)std::strlen(t)) / 2, y, t); };
             char title[64]; std::snprintf(title, sizeof title, "ReplicantGaiden %s", RG_VERSION);
             SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
             centered(lh * 0.10f, title);
-            const float row = 20.0f, y0 = (lh - row * NITEMS) / 2;
+            const float row = 18.0f, y0 = (lh - row * NITEMS) / 2;
             for (int i = 0; i < NITEMS; i++) {
                 const float y = y0 + row * (float)i;
                 if (i == sel) {
@@ -583,12 +708,10 @@ int main(int argc, char** argv) {
         Uint64 tq = SDL_GetTicksNS();
         SDL_RenderPresent(ren);
         ph_present.add(lap(tq)); presented++;
-        if (!handheld) {   // no vsync to block on: sleep until the next emulated frame is due instead of spinning a core
-            double rem = frame_ns - (acc + (double)(SDL_GetTicksNS() - now));
-            if (rem > 1.5e6) SDL_DelayNS((Uint64)(rem - 1.0e6));
-        }
-        SDL_Delay(1);
+        if ((menu || paused) && !handheld) SDL_Delay(8);   // static screen and no vsync to block on
     }
+    emu_quit.store(true);
+    emu_th.join();
     f3_eeprom_save(&M, "eeprom.nv");
     delete avideo;
     if (astream) SDL_DestroyAudioStream(astream);

@@ -23,6 +23,11 @@ typedef struct taito_en taito_en_t;
 taito_en_t *en_create(const uint8_t program_rom[EN_PROGRAM_ROM_SIZE],
                       const uint8_t sample_rom[EN_SAMPLE_ROM_SIZE]);
 void en_destroy(taito_en_t *en);
+/* Optional per-component timing (RG_PROF=1, dev aid): ns spent in 0 main CPU, 1 en_run (all), 2 sound CPU, 3 sync_audio (all),
+   4 ES5505, 5 ES5510. Counters are only touched when rg_prof_on is set. */
+extern int rg_prof_on;
+extern unsigned long long rg_prof_ns[8];
+unsigned long long rg_prof_now(void);
 int en_run(taito_en_t *en, int cycles);
 void en_set_reset(taito_en_t *en, bool asserted);
 uint8_t en_dpram_read8(taito_en_t *en, unsigned offset);

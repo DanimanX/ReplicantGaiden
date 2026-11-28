@@ -70,8 +70,29 @@ The arcade runs at `58.94 FPS` (100 % speed). Numbers below were measured with t
 | Device | CPU | GPU | Video driver / renderer | OS / session | Tested performance |
 |---|---|---|---|---|---|
 | **x86-64 PC (model not recorded), Steam Gaming Mode** | Intel Core Ultra 5 135H (4P+8E+2LP, 18 threads, `powersave` governor) | Intel Arc Graphics (Meteor Lake, Mesa, Xe KMD) | SDL `x11` (Xwayland inside gamescope) + `opengles2`; PipeWire audio | **CachyOS**, gamescope session, added as a non-Steam game | **x1: 59.0 fps, full speed.** **x4: 58.9 fps emulation, 58.9 frames/s shown** (render 13-15 ms avg on 8 threads, up to ~24 ms). Audio queue steady at ~80 ms, 0 drops / 0 underruns. |
+| **Anbernic RG34XX** | Allwinner H700 (4x Cortex-A53, 1.5 GHz max) | ARM Mali-G31 MP2 | SDL **2** (PortMaster zip / `replicantgaiden-sdl2`, the firmware's `libSDL2`): video driver `mali`, `opengles2`; ALSA audio | **Knulli** (Batocera 42, kernel 4.9) | **x1: full speed in gameplay, 58.9-59.0 frames/s shown at 59.0 emulation fps**, audio queue ~80 ms, 0 drops / 0 underruns over an 83 s scripted play-through. Emulation 10-12 ms avg / 15-17 ms max per frame (ES5510 on its own thread), render 8-13 ms (3 threads). Launched from EmulationStation's Ports menu and played with the built-in controls (RG34XX controller preset): plays smoothly. |
 
 Before 0.0.4 the same machine at x4 fell to ~48 fps emulation with the audio queue draining to 0 (single-threaded renderer inside the emulation loop). Before 0.0.3 the sound drifted out of sync after about a minute (sound ring overflow); both are fixed.
+
+**RG34XX notes.** Knulli's kernel 4.9 / Mali stack has no DRM (`/dev/dri`), so SDL3's `kmsdrm` driver cannot start; the handheld build therefore uses the firmware's own `libSDL2` (`-DRG_SDL2=ON`, same sources through `src/host/sdl_compat.h`, own 8x8 font for the menu). What it took to reach 60 shown fps on a 1.5 GHz A53 (all at x1, EmulationStation stopped, 23 s runs):
+
+| Build | Render threads | Frames shown / s |
+|---|---|---|
+| 0.0.5-style loop (emulation, present and audio on one thread) | 1 | 51.8 |
+| same | 3 | 42.2 |
+| emulation on its own paced thread | 1 | 36.0 |
+| emulation on its own paced thread | 3 (now the default on 2-4 core CPUs) | **58.9** |
+
+Emulation costs ~15 ms per frame on this CPU, so the display swap (which blocks until the next vsync) must not share a thread with it, and a frame must be drawn in well under 16.7 ms (18 ms on one thread, 7 ms on three). `RG_PRESENT_BENCH=1` measures `present()` alone.
+
+That was enough for the attract mode but not for gameplay: with many enemies on screen emulation rose to 33-70 ms per pass, the game slowed down and audio underran. Per-frame cost in gameplay (`RG_PROF=1`) was sound 68000 ~6.4 ms, ES5510 reverb DSP ~4-6 ms, main 68EC020 ~3.6 ms, ES5505 ~0.9 ms. The fix is running the ES5510 on its own worker thread: the emulation thread queues every sample and every host write in order, and waits only when the sound CPU reads a DSP latch (~3 times per frame) or the frame's audio is collected, so the output stays bit-identical (`RG_AUDIO_THREAD=0` runs it inline).
+
+| Change (3000 headless frames on the A53, `performance` governor) | Time |
+|---|---|
+| ES5510 inline | 42.2 s |
+| ES5510 on its own thread | **27.4 s** |
+
+Smaller things that did not help or only a little: lazy ES5510 delay-RAM reads (no gain, not kept), thread priorities (no measurable change), skipping Musashi's per-instruction register save and the native-hook lookup for sound-CPU instructions (~2 %).
 
 ### Headless / development only (no window, no audio device)
 
@@ -81,14 +102,13 @@ Before 0.0.4 the same machine at x4 fell to ~48 fps emulation with the audio que
 
 ### Built and unit-tested only (GitHub Actions, no display)
 
-`linux-x86_64` (Ubuntu 24.04), `linux-arm64` (Ubuntu 24.04 arm runner), `windows-x64` (MinGW-w64) and `macos-universal` (macOS 15, arm64 + x86_64): the binary builds and the CTest suite passes. The game has **not** been run on Windows, macOS or any arm64 device.
+`linux-x86_64` (Ubuntu 24.04), `linux-arm64` (Ubuntu 24.04 arm runner), `windows-x64` (MinGW-w64) and `macos-universal` (macOS 15, arm64 + x86_64): the binary builds and the CTest suite passes. The game has **not** been run on Windows or macOS.
 
 ### Not tested yet
 
-- **Mali / Panfrost / libmali handhelds and the PortMaster zip** (`--handheld`, `ports/portmaster/`): packaged, never run on a device. The launcher and gptokeyb mapping are unverified.
+- **Other Mali / Panfrost / libmali handhelds** (RGB30, RG353, Miyoo, TrimUI...): only the RG34XX / Knulli was tried (launcher copied by hand, not installed through the PortMaster app).
 - **Steam Deck** hardware and SteamOS: only a desktop x86-64 gaming-mode session was tried.
 - **The `vulkan` and `gpu` SDL renderers**: selectable with `--renderer`, but every run so far used `opengles2` (and `software` in the offscreen checks).
-- **Gamepad input and the Select + Start menu** on a physical controller.
 - **Windows-on-ARM64, Android, Raspberry Pi / SBCs.**
 
 If you run it on another device, the `log.txt` lines (video driver, renderer, fps, `shown/s`, audio queue) are exactly what is needed to add a row here.
