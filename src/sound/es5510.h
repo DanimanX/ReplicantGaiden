@@ -30,6 +30,10 @@ typedef struct {
     uint64_t program[160];
     int16_t dram[ES5510_DRAM_WORDS];
     int16_t serial[8], dil, dol[2];
+    /* DIL is loaded lazily: the delay-RAM read an instruction issues is only performed when DIL is actually consumed
+       (or just before anything writes the RAM), which avoids most of the random reads into the 2 MB array. */
+    bool dil_pending;
+    unsigned dil_addr;
     unsigned dol_count;
     uint32_t gpr_latch, dil_latch, dol_latch, address_latch;
     uint64_t instruction_latch;

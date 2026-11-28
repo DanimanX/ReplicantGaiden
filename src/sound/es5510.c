@@ -31,7 +31,21 @@ void es5510_init(es5510_t *esp)
     esp->halt_pin = true;
 }
 
-static uint32_t reg_read(const es5510_t *esp, unsigned reg)
+static inline void dil_flush(es5510_t *esp)
+{
+    if (esp->dil_pending) {
+        esp->dil = esp->dram[esp->dil_addr];
+        esp->dil_pending = false;
+    }
+}
+
+static inline uint32_t dil_value(es5510_t *esp)
+{
+    dil_flush(esp);
+    return (uint32_t)(uint16_t)esp->dil << 8;
+}
+
+static uint32_t reg_read(es5510_t *esp, unsigned reg)
 {
     if (reg < 192)
         return esp->gpr[reg];
@@ -40,7 +54,7 @@ static uint32_t reg_read(const es5510_t *esp, unsigned reg)
     switch (reg) {
     case 242: return esp->mac_overflow ? (esp->machl < 0 ? 0 : MASK24) : esp->machl & MASK24;
     case 243: return esp->mac_overflow ? (esp->machl < 0 ? SIGN24 : MAX24) : (esp->machl >> 24) & MASK24;
-    case 244: return (uint32_t)(uint16_t)esp->dil << 8;
+    case 244: return dil_value(esp);
     case 245: return esp->length;
     case 246: return esp->base_a;
     case 247: return esp->base_b;
@@ -121,14 +135,16 @@ void es5510_host_write(es5510_t *esp, unsigned reg, uint8_t data)
         if (reg == 15) {
             unsigned address = ((esp->address_latch & esp->mem_mask) >> esp->mem_shift)
                                & (ES5510_DRAM_WORDS - 1);
-            if (esp->ram_read)
+            if (esp->ram_read) {
                 esp->dil_latch = (uint32_t)(uint16_t)esp->dram[address] << 8;
-            else
+            } else {
+                dil_flush(esp);
                 esp->dram[address] = (int16_t)(esp->dol_latch >> 8);
+            }
         }
     }
     switch (reg) {
-    case 0x12: if ((data & 2) && esp->halted) memset(esp->dram, 0, sizeof esp->dram); break;
+    case 0x12: if ((data & 2) && esp->halted) { dil_flush(esp); memset(esp->dram, 0, sizeof esp->dram); } break;
     case 0x14: esp->ram_read = (data & 0x80) != 0; break;
     case 0x18: esp->serial_control = data; break;
     case 0x1f: if (esp->halt_pin) esp->halted = true; break;
@@ -244,9 +260,15 @@ static void step(es5510_t *esp)
     esp->previous_ram = ram_p;
 
     /* RAM reads reach DIL two instructions after issue. */
-    if (ram_pp.operation != WRITE)
-        esp->dil = ram_pp.io ? 0 : esp->dram[ram_pp.address];
-    uint32_t dil = (uint32_t)(uint16_t)esp->dil << 8;
+    if (ram_pp.operation != WRITE) {
+        if (ram_pp.io) {
+            esp->dil = 0;
+            esp->dil_pending = false;
+        } else {
+            esp->dil_pending = true;
+            esp->dil_addr = ram_pp.address;
+        }
+    }
     unsigned offset = esp->gpr[pc];
     unsigned address = offset;
     switch (ram_mode) {
@@ -269,7 +291,7 @@ static void step(es5510_t *esp)
     }
     esp->mac = (es5510_mac_t){ .reg = instruction >> 32, .destination = select[operands].mac_dest,
                               .write = !skip, .accumulate = (instruction & 0x40) != 0 };
-    esp->mac.c = select[operands].mac_delay ? dil : reg_read(esp, esp->mac.reg);
+    esp->mac.c = select[operands].mac_delay ? dil_value(esp) : reg_read(esp, esp->mac.reg);
     esp->mac.d = reg_read(esp, instruction >> 40);
 
     if (esp->alu.write) {
@@ -292,15 +314,17 @@ static void step(es5510_t *esp)
     } else {
         esp->alu.b = reg_read(esp, (instruction >> 24) & 255);
         if (op < 8)
-            esp->alu.a = select[operands].alu_delay ? dil : reg_read(esp, esp->alu.reg);
+            esp->alu.a = select[operands].alu_delay ? dil_value(esp) : reg_read(esp, esp->alu.reg);
         else if (select[operands].alu_delay)
-            esp->alu.b = dil;
+            esp->alu.b = dil_value(esp);
     }
 
     /* RAM writes and FIFO dumps consume DOL one instruction after issue. */
     if (ram_p.operation != READ) {
-        if (ram_p.operation == WRITE && !ram_p.io)
+        if (ram_p.operation == WRITE && !ram_p.io) {
+            dil_flush(esp);
             esp->dram[ram_p.address] = esp->dol[0];
+        }
         esp->dol[0] = esp->dol[1];
         if (esp->dol_count)
             esp->dol_count--;
