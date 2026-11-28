@@ -87,6 +87,11 @@ jobs:
           mkdir -p "dist/$NAME"
           EXE=build/replicantgaiden; [ -f build/replicantgaiden.exe ] && EXE=build/replicantgaiden.exe
           cp "$EXE" "dist/$NAME/"
+          if [ "${{ matrix.name }}" = "windows-x64" ]; then
+            # The .exe must only import DLLs that ship with Windows (no MinGW runtime DLLs).
+            objdump -p "$EXE" | grep 'DLL Name' | sort -u
+            if objdump -p "$EXE" | grep 'DLL Name' | grep -qiE 'lib(stdc|gcc|winpthread)|SDL'; then echo "non-system DLL import"; exit 1; fi
+          fi
           cp README.md LICENSE THIRD_PARTY_LICENSES.md "dist/$NAME/"
           cp -r docs "dist/$NAME/docs"
           PM=""

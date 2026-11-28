@@ -59,6 +59,11 @@ target_compile_options(f3video PRIVATE -Wall -Wextra)
 
 add_executable(replicantgaiden src/host/main.cpp)
 target_link_libraries(replicantgaiden PRIVATE ${RG_SDL_TARGET} f3machine f3video)
+if(MINGW)
+  # Ship one self-contained .exe: without this it needs libstdc++-6.dll, libgcc_s_seh-1.dll and libwinpthread-1.dll from
+  # MSYS2, which a normal Windows (or Wine/Proton) install does not have (loader error c0000135).
+  target_link_options(replicantgaiden PRIVATE -static -static-libgcc -static-libstdc++)
+endif()
 if(RG_SDL2)
   target_compile_definitions(replicantgaiden PRIVATE RG_SDL2=1)
 endif()
