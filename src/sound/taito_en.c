@@ -10,6 +10,9 @@
 #include "m68k.h"
 
 #include <math.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,6 +32,18 @@ typedef struct {
     en_duart_channel_t channel[2];
 } en_duart_t;
 
+/* The ES5510 effects DSP (and the output mix/resampler behind it) runs on a worker thread. The emulation thread queues, in
+   order, every native sample's inputs and every host write to the DSP; the worker replays them exactly as the synchronous code
+   did. The emulation thread waits for the worker only when it needs DSP state: host reads of the DSP latches and the drain
+   before the output ring is read. RG_AUDIO_THREAD=0 processes everything inline (same code path, same result). */
+enum { EV_SAMPLE, EV_HOSTW, EV_HALTPIN, DSPQ_CAP = 8192, DSPQ_WAKE = 64 };
+typedef struct {
+    uint8_t kind, reg, data;
+    int16_t ser[6];
+    double in[2], gain[2];
+    uint64_t start, end;
+} dsp_ev_t;
+
 struct taito_en {
     const uint8_t *program_rom;
     unsigned char *cpu_context, *caller_context;
@@ -47,6 +62,15 @@ struct taito_en {
     double previous[2];
     int16_t audio[AUDIO_CAPACITY][2];
     unsigned audio_read, audio_count;
+    /* DSP worker */
+    bool threaded;
+    pthread_t th;
+    pthread_mutex_t mu;
+    pthread_cond_t work, done;
+    atomic_uint head, tail;        /* producer writes head, worker writes tail */
+    atomic_bool idle, quit;
+    unsigned long long dsp_ns;     /* worker-side RG_PROF time, folded into rg_prof_ns[5] at each drain */
+    dsp_ev_t q[DSPQ_CAP];
 };
 
 static taito_en_t *active_board;
@@ -72,25 +96,154 @@ unsigned long long rg_prof_now(void)
     return (unsigned long long)ts.tv_sec * 1000000000ull + (unsigned long long)ts.tv_nsec;
 }
 
-static void mix_native(taito_en_t *en, double stereo[2])
+/* ---- worker side: everything that touches en->esp, en->previous, en->next_output and the output ring ---- */
+static void dsp_sample(taito_en_t *en, const dsp_ev_t *ev)
+{
+    for (unsigned i = 0; i < 6; i++)
+        en->esp.serial[i] = ev->ser[i];
+    es5510_run_frame(&en->esp);
+    double sample[2];
+    for (unsigned i = 0; i < 2; i++)
+        sample[i] = (ev->in[i] + en->esp.serial[6 + i]) * (0.5 * ev->gain[i]);
+    uint64_t start = ev->start;
+    uint64_t end = ev->end;
+    while (en->next_output <= end) {
+        double mix = (double)(en->next_output - start) / (double)(end - start);
+        if (en->audio_count == AUDIO_CAPACITY) {
+            en->audio_read = (en->audio_read + 1) % AUDIO_CAPACITY;
+            en->audio_count--;
+        }
+        unsigned slot = (en->audio_read + en->audio_count++) % AUDIO_CAPACITY;
+        for (unsigned i = 0; i < 2; i++)
+            en->audio[slot][i] = pcm16(en->previous[i] + mix * (sample[i] - en->previous[i]));
+        en->next_output += EN_CPU_HZ;
+    }
+    en->previous[0] = sample[0];
+    en->previous[1] = sample[1];
+}
+
+static void dsp_apply(taito_en_t *en, const dsp_ev_t *ev)
+{
+    switch (ev->kind) {
+    case EV_SAMPLE: dsp_sample(en, ev); break;
+    case EV_HOSTW: es5510_host_write(&en->esp, ev->reg, ev->data); break;
+    case EV_HALTPIN: en->esp.halt_pin = ev->data != 0; break;
+    }
+}
+
+static void *dsp_worker(void *arg)
+{
+    taito_en_t *en = arg;
+    for (;;) {
+        unsigned t = atomic_load_explicit(&en->tail, memory_order_relaxed);
+        unsigned h = atomic_load_explicit(&en->head, memory_order_acquire);
+        if (t != h) {
+            unsigned long long p0 = rg_prof_on ? rg_prof_now() : 0;
+            for (; t != h; t++)
+                dsp_apply(en, &en->q[t % DSPQ_CAP]);
+            if (rg_prof_on) en->dsp_ns += rg_prof_now() - p0;
+            atomic_store_explicit(&en->tail, t, memory_order_release);
+            continue;
+        }
+        pthread_mutex_lock(&en->mu);
+        while (atomic_load_explicit(&en->head, memory_order_acquire) == t && !atomic_load(&en->quit)) {
+            atomic_store(&en->idle, true);
+            pthread_cond_broadcast(&en->done);
+            pthread_cond_wait(&en->work, &en->mu);
+        }
+        atomic_store(&en->idle, false);
+        bool q = atomic_load(&en->quit) && atomic_load_explicit(&en->head, memory_order_acquire) == t;
+        pthread_mutex_unlock(&en->mu);
+        if (q) return NULL;
+    }
+}
+
+/* ---- emulation side ---- */
+static void dsp_wake(taito_en_t *en)
+{
+    pthread_mutex_lock(&en->mu);
+    pthread_cond_signal(&en->work);
+    pthread_mutex_unlock(&en->mu);
+}
+
+static dsp_ev_t *dsp_slot(taito_en_t *en)
+{
+    static dsp_ev_t inline_ev;
+    if (!en->threaded) return &inline_ev;
+    unsigned h = atomic_load_explicit(&en->head, memory_order_relaxed);
+    while (h - atomic_load_explicit(&en->tail, memory_order_acquire) >= DSPQ_CAP) {   /* full: the worker is behind */
+        dsp_wake(en);
+        sched_yield();
+    }
+    return &en->q[h % DSPQ_CAP];
+}
+
+static void dsp_commit(taito_en_t *en, dsp_ev_t *ev)
+{
+    if (!en->threaded) {
+        unsigned long long p0 = rg_prof_on ? rg_prof_now() : 0;
+        dsp_apply(en, ev);
+        if (rg_prof_on) rg_prof_ns[5] += rg_prof_now() - p0;
+        return;
+    }
+    unsigned h = atomic_load_explicit(&en->head, memory_order_relaxed) + 1;
+    atomic_store_explicit(&en->head, h, memory_order_release);
+    if (atomic_load(&en->idle) && h - atomic_load_explicit(&en->tail, memory_order_relaxed) >= DSPQ_WAKE)
+        dsp_wake(en);
+}
+
+/* Wait until the worker has replayed everything queued so far. */
+static void dsp_drain(taito_en_t *en)
+{
+    if (!en->threaded) return;
+    unsigned h = atomic_load_explicit(&en->head, memory_order_relaxed);
+    if (atomic_load_explicit(&en->tail, memory_order_acquire) != h) {
+        pthread_mutex_lock(&en->mu);
+        pthread_cond_signal(&en->work);
+        while (atomic_load_explicit(&en->tail, memory_order_acquire) != h)
+            pthread_cond_wait(&en->done, &en->mu);
+        pthread_mutex_unlock(&en->mu);
+    }
+    if (rg_prof_on) { rg_prof_ns[5] += en->dsp_ns; en->dsp_ns = 0; }
+}
+
+static void dsp_host_write(taito_en_t *en, unsigned reg, uint8_t data)
+{
+    dsp_ev_t *ev = dsp_slot(en);
+    ev->kind = EV_HOSTW; ev->reg = (uint8_t)reg; ev->data = data;
+    dsp_commit(en, ev);
+}
+
+static uint8_t dsp_host_read(taito_en_t *en, unsigned reg)
+{
+    if (reg >= 18) return es5510_host_read(&en->esp, reg);   /* constants: no DSP state involved */
+    dsp_drain(en);
+    return es5510_host_read(&en->esp, reg);
+}
+
+static void mix_native(taito_en_t *en, uint64_t start, uint64_t end)
 {
     int32_t samples[8];
-    double input[8];
     unsigned long long p0 = rg_prof_on ? rg_prof_now() : 0;
     es5505_sample(&en->otis, samples);
-    unsigned long long p1 = rg_prof_on ? rg_prof_now() : 0;
+    if (rg_prof_on) rg_prof_ns[4] += rg_prof_now() - p0;
+    dsp_ev_t *ev = dsp_slot(en);
+    ev->kind = EV_SAMPLE;
     for (unsigned i = 0; i < 8; i++) {
         int32_t sample = samples[i];
         if (sample > 524287) sample = 524287;
         if (sample < -524288) sample = -524288;
-        input[i] = sample * (0.18 / 16) * en->gain[i & 1];
+        double input = sample * (0.18 / 16) * en->gain[i & 1];
         if (i >= 2)
-            en->esp.serial[i - 2] = pcm16(input[i]);
+            ev->ser[i - 2] = pcm16(input);
+        else
+            ev->in[i] = input;
     }
-    es5510_run_frame(&en->esp);
-    if (rg_prof_on) { rg_prof_ns[4] += p1 - p0; rg_prof_ns[5] += rg_prof_now() - p1; }
-    for (unsigned i = 0; i < 2; i++)
-        stereo[i] = (input[i] + en->esp.serial[6 + i]) * (0.5 * en->gain[i]);
+    ev->gain[0] = en->gain[0];
+    ev->gain[1] = en->gain[1];
+    ev->start = start;
+    ev->end = end;
+    dsp_commit(en, ev);
 }
 
 static uint64_t native_period(const taito_en_t *en)
@@ -104,23 +257,7 @@ static void sync_audio(taito_en_t *en, uint64_t cycles)
     uint64_t now = cycles * EN_OUTPUT_HZ;
     uint64_t period = native_period(en);
     while (en->next_native <= now) {
-        double sample[2];
-        mix_native(en, sample);
-        uint64_t start = en->last_native;
-        uint64_t end = en->next_native;
-        while (en->next_output <= end) {
-            double mix = (double)(en->next_output - start) / (double)(end - start);
-            if (en->audio_count == AUDIO_CAPACITY) {
-                en->audio_read = (en->audio_read + 1) % AUDIO_CAPACITY;
-                en->audio_count--;
-            }
-            unsigned slot = (en->audio_read + en->audio_count++) % AUDIO_CAPACITY;
-            for (unsigned i = 0; i < 2; i++)
-                en->audio[slot][i] = pcm16(en->previous[i] + mix * (sample[i] - en->previous[i]));
-            en->next_output += EN_CPU_HZ;
-        }
-        en->previous[0] = sample[0];
-        en->previous[1] = sample[1];
+        mix_native(en, en->last_native, en->next_native);
         en->last_native = en->next_native;
         en->next_native += period;
     }
@@ -303,7 +440,9 @@ static void duart_write(taito_en_t *en, unsigned reg, uint8_t data, uint64_t now
     }
     if (reg >= 14) {
         sync_audio(en, now);
-        en->esp.halt_pin = (duart->opr & 0x40) == 0;
+        dsp_ev_t *ev = dsp_slot(en);
+        ev->kind = EV_HALTPIN; ev->data = (duart->opr & 0x40) == 0;
+        dsp_commit(en, ev);
     }
     sync_duart(en, now);
     update_irq(en);
@@ -372,7 +511,7 @@ static unsigned read8(taito_en_t *en, unsigned address)
     }
     if (address >= 0x260000 && address < 0x260200 && (address & 1)) {
         sync_audio(en, access_time(en));
-        return es5510_host_read(&en->esp, (address - 0x260000) >> 1);
+        return dsp_host_read(en, (address - 0x260000) >> 1);
     }
     if (address >= 0x280000 && address < 0x280020 && (address & 1))
         return duart_read(en, (address - 0x280000) >> 1, access_time(en));
@@ -421,7 +560,7 @@ static void write8(taito_en_t *en, unsigned address, unsigned data)
         write_otis(en, (address - 0x200000) >> 1, data << shift, 255u << shift);
     } else if (address >= 0x260000 && address < 0x260200 && (address & 1)) {
         sync_audio(en, access_time(en));
-        es5510_host_write(&en->esp, (address - 0x260000) >> 1, data);
+        dsp_host_write(en, (address - 0x260000) >> 1, data);
     } else if (address >= 0x280000 && address < 0x280020 && (address & 1)) {
         duart_write(en, (address - 0x280000) >> 1, data, access_time(en));
     } else if (address >= 0x300000 && address < 0x300040 && (address & 1)) {
@@ -494,12 +633,26 @@ taito_en_t *en_create(const uint8_t program_rom[EN_PROGRAM_ROM_SIZE],
     for (unsigned i = 0; i < 4; i++)
         en->volume_latch[i] = 0x7f;
     en->gain[0] = en->gain[1] = 100.0 / 32.0;
+    const char *at = getenv("RG_AUDIO_THREAD");
+    if (!(at && atoi(at) == 0)) {
+        pthread_mutex_init(&en->mu, NULL);
+        pthread_cond_init(&en->work, NULL);
+        pthread_cond_init(&en->done, NULL);
+        en->threaded = pthread_create(&en->th, NULL, dsp_worker, en) == 0;
+    }
     return en;
 }
 
 void en_destroy(taito_en_t *en)
 {
     if (en) {
+        if (en->threaded) {
+            pthread_mutex_lock(&en->mu);
+            atomic_store(&en->quit, true);
+            pthread_cond_signal(&en->work);
+            pthread_mutex_unlock(&en->mu);
+            pthread_join(en->th, NULL);
+        }
         free(en->caller_context);
         free(en->cpu_context);
         free(en);
@@ -558,10 +711,11 @@ int en_run(taito_en_t *en, int cycles)
     return cycles;
 }
 
-int en_audio_pending(const taito_en_t *en) { return (int)en->audio_count; }
+int en_audio_pending(const taito_en_t *en) { dsp_drain((taito_en_t *)en); return (int)en->audio_count; }
 
 int en_render(taito_en_t *en, int16_t *stereo, int frames)
 {
+    dsp_drain(en);
     if (frames <= 0 || !en->audio_count)
         return 0;
     unsigned count = (unsigned)frames < en->audio_count ? (unsigned)frames : en->audio_count;
