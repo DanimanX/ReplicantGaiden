@@ -9,6 +9,9 @@
 extern "C" {
 #include "f3.h"
 #include "f3_video.h"
+#ifdef RG_NATIVE
+#include "f3_native.h"
+#endif
 }
 #include "settings.h"
 #ifndef RG_VERSION
@@ -62,6 +65,29 @@ int main(int argc, char** argv) {
         return 1;
     }
     f3_eeprom_load(&M, "eeprom.nv");
+#ifdef RG_NATIVE
+    bool native_report = false;
+    const char* profile_in = nullptr; const char* profile_out = nullptr;
+    {
+        bool nat = false, ver = false;
+        std::vector<uint32_t> only, skip;
+        for (int i = 1; i < argc; i++) {
+            if (!std::strcmp(argv[i], "--native")) nat = true;
+            else if (!std::strcmp(argv[i], "--native-verify")) { nat = true; ver = true; }
+            else if (!std::strcmp(argv[i], "--native-report")) native_report = true;
+            else if (!std::strcmp(argv[i], "--native-profile") && i + 1 < argc) profile_in = argv[++i];
+            else if (!std::strcmp(argv[i], "--native-profile-out") && i + 1 < argc) profile_out = argv[++i];
+            else if (!std::strcmp(argv[i], "--native-only") && i + 1 < argc) for (char* p = argv[++i]; *p;) { only.push_back((uint32_t)std::strtoul(p, &p, 16)); if (*p == ',') p++; }
+            else if (!std::strcmp(argv[i], "--native-skip") && i + 1 < argc) for (char* p = argv[++i]; *p;) { skip.push_back((uint32_t)std::strtoul(p, &p, 16)); if (*p == ',') p++; }
+        }
+        if (nat) {
+            f3_native_set_filter(only.data(), (unsigned)only.size(), skip.data(), (unsigned)skip.size());
+            f3_native_enable(&M, ver);
+            if (profile_in && f3_native_profile_load(profile_in)) std::fprintf(stderr, "cannot read profile %s\n", profile_in);
+            std::fprintf(stderr, "native code enabled%s\n", ver ? " (verify)" : "");
+        }
+    }
+#endif
 
     // --headless N out.ppm [scale]: run N frames without a window, write the last frame (CI smoke test)
     for (int i = 1; i + 2 < argc; i++) {
@@ -129,6 +155,10 @@ int main(int argc, char** argv) {
         std::fprintf(o, "P6\n%d %d\n255\n", F3V_WIDTH * sc, F3V_HEIGHT * sc);
         for (uint32_t px : img) { unsigned char c[3] = {(unsigned char)(px >> 24), (unsigned char)(px >> 16), (unsigned char)(px >> 8)}; std::fwrite(c, 1, 3, o); }
         std::fclose(o);
+#ifdef RG_NATIVE
+        if (native_report) f3_native_report(stdout);
+        if (profile_out) f3_native_profile_save(profile_out);
+#endif
         f3_free(&M);
         return 0;
     }

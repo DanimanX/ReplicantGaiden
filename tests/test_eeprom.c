@@ -22,16 +22,16 @@ int main(void) {
     for (int i = 15; i >= 0; i--) clk(&e, (0xBEEF >> i) & 1);
     f3_eeprom_write_pins(&e, 0);
     if (e.words[5] != 0xBEEF) { printf("FAIL write: %04x\n", e.words[5]); fail = 1; }
-    f3_eeprom_advance(&e, 10000000);                    /* ready again */
+    rg_eeprom_advance(&e, 10000000);                    /* ready again */
     cmd(&e, 2, 5);                                      /* READ 5 */
     unsigned v = 0;
     for (int i = 0; i < 16; i++) {                      /* DO shows the MSB after the first clock */
         clk(&e, 0);
-        v = (v << 1) | f3_eeprom_do(&e);
+        v = (v << 1) | rg_eeprom_do(&e);
     }
     if (v != 0xBEEF) { printf("FAIL read back: %04x\n", v); fail = 1; }
     f3_eeprom_write_pins(&e, 0);
-    f3_eeprom_advance(&e, 10000000);
+    rg_eeprom_advance(&e, 10000000);
     cmd(&e, 0, 0x00);                                   /* EWDS */
     cmd(&e, 1, 6);
     for (int i = 15; i >= 0; i--) clk(&e, (0x1234 >> i) & 1);

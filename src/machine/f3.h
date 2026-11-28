@@ -47,20 +47,29 @@ typedef struct {
     /* run state */
     int irq3_pending_cycles;
     uint64_t frame;
+    long long native_charged;      /* cycles charged by native calls since the last timeslice accounting */
+    long long cycles_total;        /* CPU cycles run in completed timeslices */
     uint32_t last_pc_sample;
     int unmapped_log;
     long long wd_left;             /* watchdog: CPU cycles until a soft reset (armed by the first kick) */
     int wd_enabled;
+    void (*mmio_hook)(uint32_t addr, uint8_t v);   /* called for every byte written outside RAM/ROM (native verify) */
     uint32_t break_pc;             /* debug: stop f3_run_frame when the PC reaches this (0 = off) */
     int break_hit;
 } f3_machine_t;
 
 int  f3_init(f3_machine_t *m, const char *zip_path, char *err, size_t err_size);
 void f3_free(f3_machine_t *m);
+long long f3_cycles_now(void);                /* monotonic, valid inside Musashi callbacks */
 void f3_reset(f3_machine_t *m);               /* power-on: clears RAM */
 void f3_soft_reset(f3_machine_t *m);          /* watchdog reset: CPU + sound board, RAM kept */
 int  f3_audio_render(f3_machine_t *m, int16_t *stereo, int frames); /* interleaved L/R at EN_OUTPUT_HZ */
 void f3_run_frame(f3_machine_t *m);           /* ~16 MHz / 58.94 Hz of CPU time, IRQ2 then IRQ3 */
+/* Bus accessors and RAM lookup for the native layer. f3_ram_ptr returns NULL outside RAM/ROM. */
+uint8_t  f3_bus_rd8(f3_machine_t *m, uint32_t a);
+void     f3_bus_wr8(f3_machine_t *m, uint32_t a, uint8_t v);
+uint8_t *f3_ram_ptr(f3_machine_t *m, uint32_t a);
+
 int  f3_eeprom_load(f3_machine_t *m, const char *path);
 int  f3_eeprom_save(const f3_machine_t *m, const char *path);
 

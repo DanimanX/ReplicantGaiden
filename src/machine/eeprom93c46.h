@@ -14,7 +14,7 @@ typedef struct {
     uint32_t bits, command_bits, shift, busy_ns;
 } f3_eeprom_t;
 void    f3_eeprom_init(f3_eeprom_t *e);                 /* blank (all 0xFFFF) */
-void    f3_eeprom_advance(f3_eeprom_t *e, uint32_t ns);
-uint8_t f3_eeprom_do(const f3_eeprom_t *e);
+void    rg_eeprom_advance(f3_eeprom_t *e, uint32_t ns);
+uint8_t rg_eeprom_do(const f3_eeprom_t *e);
 void    f3_eeprom_write_pins(f3_eeprom_t *e, uint8_t pins);
 #endif

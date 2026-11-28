@@ -1,17 +1,21 @@
 /* Taito F3 main board: 68EC020 bus (MAME taito_f3.cpp f3_map), IRQ2/IRQ3, I/O ports, EEPROM. */
 #include "f3.h"
 #include "m68k.h"
+#ifdef RG_NATIVE
+#include "f3_native.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 
 static f3_machine_t *G;  /* Musashi callbacks are global */
+uint8_t *f3_ram_ptr(f3_machine_t *m, uint32_t a);
 
 /* ---------------------------------------------------------------- I/O ports */
 
 static uint8_t eepromin(const f3_machine_t *m) {
     /* bit0 DO, bit1 service, bit2/3 unused (high), bits4..7 coins */
     uint8_t v = (uint8_t)(m->coin_pins | 0x0C);
-    v = (uint8_t)((v & 0xFE) | (f3_eeprom_do(&m->eeprom) & 1));
+    v = (uint8_t)((v & 0xFE) | (rg_eeprom_do(&m->eeprom) & 1));
     return v;
 }
 
@@ -69,6 +73,7 @@ static uint8_t rd8(f3_machine_t *m, uint32_t a) {
 static void wr8(f3_machine_t *m, uint32_t a, uint8_t v) {
     a &= 0xFFFFFF;
     if (a < 0x200000) return;
+    if (m->mmio_hook && !f3_ram_ptr(m, a)) m->mmio_hook(a, v);
     if (a >= 0x400000 && a < 0x440000) { m->wram[a & 0x1FFFF] = v; return; }
     if (a >= 0x440000 && a < 0x448000) { m->pal[a - 0x440000] = v; return; }
     if (a >= 0x4A0000 && a < 0x4A0020) { io_write8(m, a, v); return; }
@@ -130,6 +135,23 @@ void m68k_write_memory_32_pd(unsigned int a, unsigned int v) {
 unsigned int m68k_read_disassembler_16(unsigned int a) { return m68k_read_memory_16(a); }
 unsigned int m68k_read_disassembler_32(unsigned int a) { return m68k_read_memory_32(a); }
 
+/* Exported bus accessors for the native-code layer (journal, shim). */
+uint8_t f3_bus_rd8(f3_machine_t *m, uint32_t a) { return rd8(m, a); }
+void f3_bus_wr8(f3_machine_t *m, uint32_t a, uint8_t v) { wr8(m, a, v); }
+uint8_t *f3_ram_ptr(f3_machine_t *m, uint32_t a) {
+    a &= 0xFFFFFF;
+    if (a >= 0x400000 && a < 0x440000) return &m->wram[a & 0x1FFFF];
+    if (a >= 0x440000 && a < 0x448000) return &m->pal[a - 0x440000];
+    if (a >= 0x600000 && a < 0x610000) return &m->spr[a - 0x600000];
+    if (a >= 0x610000 && a < 0x61C000) return &m->pf[a - 0x610000];
+    if (a >= 0x61C000 && a < 0x61E000) return &m->text[a - 0x61C000];
+    if (a >= 0x61E000 && a < 0x620000) return &m->chr[a - 0x61E000];
+    if (a >= 0x620000 && a < 0x630000) return &m->line[a - 0x620000];
+    if (a >= 0x630000 && a < 0x640000) return &m->pivot[a - 0x630000];
+    if (a < 0x200000) return &m->rs.maincpu[a];
+    return NULL;
+}
+
 /* ---------------------------------------------------------------- CPU / frame */
 
 static int int_ack(int level) {
@@ -169,6 +191,8 @@ void f3_reset(f3_machine_t *m) {
     m68k_pulse_reset();
 }
 
+long long f3_cycles_now(void) { return G->cycles_total + m68k_cycles_run(); }
+
 void f3_soft_reset(f3_machine_t *m) {
     G = m;
     m->wd_enabled = 0;
@@ -189,11 +213,13 @@ static void run_cycles(f3_machine_t *m, int cycles) {
         if (m->break_hit) return;
         int n = m->break_pc ? 1 : (cycles < SLICE ? cycles : SLICE);
         int done = m68k_execute(n);
-        if (done <= 0) done = n;
+        if (done <= 0 && !m->native_charged) done = n;
+        done += (int)m->native_charged; m->native_charged = 0;      /* native calls spend emulated time too */
         if (m->break_pc && m68k_get_reg(NULL, M68K_REG_PC) == m->break_pc) { m->break_hit = 1; return; }
         cycles -= done;
+        m->cycles_total += done;
         if (m->wd_enabled && (m->wd_left -= done) <= 0) f3_soft_reset(m);
-        f3_eeprom_advance(&m->eeprom, (uint32_t)((long long)done * 1000000000LL / F3_CPU_HZ));
+        rg_eeprom_advance(&m->eeprom, (uint32_t)((long long)done * 1000000000LL / F3_CPU_HZ));
         long long sc = (long long)done * EN_CPU_HZ + m->sound_cycle_carry;
         int scyc = (int)(sc / F3_CPU_HZ);
         m->sound_cycle_carry = (int)(sc % F3_CPU_HZ);
@@ -206,6 +232,9 @@ void f3_run_frame(f3_machine_t *m) {
     const int total = (int)F3_FRAME_CYCLES;          /* 271461 */
     const int to_vblank = total * 256 / 262;
     run_cycles(m, to_vblank);
+#ifdef RG_NATIVE
+    for (int g = 0; g < 4000 && f3_native_verify_pending(); g++) run_cycles(m, 500);   /* let a verified call finish before the IRQ */
+#endif
     m68k_set_irq(2);                                  /* vblank */
     run_cycles(m, 10000);
     m68k_set_irq(3);                                  /* video sync, ~10000 cycles later */

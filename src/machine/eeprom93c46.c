@@ -1,7 +1,7 @@
 /* 93C46 (16-bit) serial EEPROM as wired on the F3 board. Logic derived from Taitof3Decomp (MIT). */
 #include <string.h>
 #include "eeprom93c46.h"
-uint8_t f3_eeprom_do(const f3_eeprom_t *e)
+uint8_t rg_eeprom_do(const f3_eeprom_t *e)
 {
     if (e->phase == F3_EEP_START) return e->busy_ns == 0;
     if (e->phase == F3_EEP_READ) return (uint8_t)(e->shift >> 31);
@@ -108,4 +108,4 @@ void f3_eeprom_write_pins(f3_eeprom_t *e, uint8_t pins)
     }
 }
 void f3_eeprom_init(f3_eeprom_t *e) { memset(e, 0, sizeof *e); memset(e->words, 0xFF, sizeof e->words); }
-void f3_eeprom_advance(f3_eeprom_t *e, uint32_t ns) { e->busy_ns = e->busy_ns > ns ? e->busy_ns - ns : 0; }
+void rg_eeprom_advance(f3_eeprom_t *e, uint32_t ns) { e->busy_ns = e->busy_ns > ns ? e->busy_ns - ns : 0; }

@@ -4,6 +4,9 @@
 #include "m68k.h"
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef RG_NATIVE
+#include "f3_native.h"
+#endif
 static f3_machine_t M;
 static void dump(const char *pfx, const char *name, const uint8_t *p, size_t n) {
     char path[512]; snprintf(path, sizeof path, "%s_%s.bin", pfx, name);
@@ -14,6 +17,16 @@ int main(int argc, char **argv) {
     char err[256];
     if (f3_init(&M, argv[1], err, sizeof err)) { fprintf(stderr, "error: %s\n", err); return 1; }
     int frames = atoi(argv[2]);
+#ifdef RG_NATIVE
+    if (getenv("RG_NATIVE") || getenv("RG_VERIFY")) {
+        uint32_t only[256], skip[256]; unsigned no = 0, ns = 0;
+        const char *o = getenv("RG_NATIVE_ONLY"), *k = getenv("RG_NATIVE_SKIP");
+        for (; o && *o && no < 256; ) { only[no++] = (uint32_t)strtoul(o, (char **)&o, 16); if (*o == ',') o++; }
+        for (; k && *k && ns < 256; ) { skip[ns++] = (uint32_t)strtoul(k, (char **)&k, 16); if (*k == ',') k++; }
+        f3_native_set_filter(only, no, skip, ns);
+        f3_native_enable(&M, getenv("RG_VERIFY") != NULL);
+    }
+#endif
     if (getenv("RG_BREAK")) M.break_pc = (uint32_t)strtoul(getenv("RG_BREAK"), 0, 16);
     for (int i = 0; i < frames; i++) {
         f3_run_frame(&M);
@@ -33,6 +46,9 @@ int main(int argc, char **argv) {
         dump(argv[3], "line", M.line, sizeof M.line); dump(argv[3], "pivot", M.pivot, sizeof M.pivot);
         dump(argv[3], "ctrl", (const uint8_t *)M.vc, sizeof M.vc);
     }
+#ifdef RG_NATIVE
+    if (getenv("RG_NATIVE") || getenv("RG_VERIFY")) f3_native_report(stdout);
+#endif
     if (getenv("RG_EEPROM_OUT")) f3_eeprom_save(&M, getenv("RG_EEPROM_OUT"));
     f3_free(&M);
     return 0;
