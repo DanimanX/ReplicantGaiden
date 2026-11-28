@@ -8,9 +8,14 @@
 
 > **You must own an original copy of the game.** ReplicantGaiden does not include *Darius Gaiden*: supply your own `dariusg.zip` (from your own board or a legally obtained dump). The recompiled routines are derived from that game's program; do not redistribute them or the ROM. The program shows this notice at start-up.
 
-> **Status: 0.0.5.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
+> **Status: 0.0.7.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
 
-## What works in 0.0.5
+<p align="center">
+  <img src="assets/replicantgaiden-demo.gif" alt="ReplicantGaiden running: attract mode, a credit, gameplay in zone A, then the in-game menu raising the internal resolution to 4x, switching to bilinear filtering and turning on the FPS overlay" width="496">
+</p>
+<p align="center"><sub>Attract mode, coin and start, zone A, then the in-game menu (Esc / Select+Start): internal resolution 1x → 4x, bilinear filter, FPS overlay. Recorded from the Linux build.</sub></p>
+
+## What works in 0.0.7
 
 - **Recompiled game code:** 2583 routines (2415 of the 2606 decompiled function addresses) are hooked; those that matched the interpreter in differential testing run as native C (~80 % of emulated CPU cycles, ~44 % excluding the idle loop). Anything else, and any call that hits an undecompiled path, rolls back its RAM writes and runs in the interpreter. `--interpreter` runs everything interpreted; `--native-verify` diffs every call against it.
 
@@ -18,7 +23,7 @@
 - **Video:** C port of MAME's Taito F3 renderer (four playfields, text, pivot, sprites, line RAM effects, alpha blending, MAME's two-frame sprite lag).
 - **Sound:** Taito EN board — 68000 sound CPU, ES5505, ES5510 reverb, MB87078 — ported from MAME, 48 kHz output.
 - **Internal resolution:** render at 1x–4x the native 320x232 (geometry is re-rasterised, not just upscaled), plus 4:3 / integer / stretch aspect and nearest / bilinear filtering.
-- **Host:** SDL3 window, keyboard and gamepad (2 players), in-game settings menu, `settings.ini`.
+- **Host:** SDL3 window, keyboard and gamepad (2 players), in-game settings menu, `settings.ini`. An SDL2 build (`replicantgaiden-sdl2`, PortMaster zip) for handhelds whose firmware has no SDL3 video driver; full speed on an Anbernic RG34XX.
 - **Verified against MAME:** frames 300, 700, 1100 and 1500 of the attract mode are **pixel-identical** to MAME 0.289 snapshots (see [Verification](#verification)).
 
 ## Running
@@ -100,9 +105,19 @@ Smaller things that did not help or only a little: lazy ES5510 delay-RAM reads (
 |---|---|---|---|---|
 | **Desktop workstation** | Intel Core i9-14900K | AMD Radeon RX 9070 XT (not used: the video core is CPU-rendered) | **Arch Linux** | Native-code mode runs ~15x faster than real time (36 000 frames in ~40 s). Render per frame: x1 1.7 ms, x2 6.7 ms, x3 15 ms, **x4 26.5 ms single-threaded -> 5.6 ms on 8 threads** (bit-identical output). Frames 300 / 700 / 1100 / 1500 are pixel-identical to MAME 0.289. |
 
+### Windows build under Wine / Proton (Linux workstation, virtual X display)
+
+| Runtime | What was run | Result |
+|---|---|---|
+| **Wine 11.22** | `replicantgaiden.exe --headless 1500` with audio capture | Starts; image and WAV **bit-identical** to the Linux build. |
+| **Wine 11.22** | Windowed game (Xvfb, llvmpipe), scripted coin / start / fire | Runs full screen, gameplay in zone A. |
+| **Proton Experimental** | Same windowed run through `proton waitforexitandrun` | Runs; gameplay in zone A after 40 s. |
+
+Releases up to **0.0.6** shipped a Windows `.exe` that needed MinGW's `libstdc++-6.dll`, `libgcc_s_seh-1.dll` and `libwinpthread-1.dll`, which were not in the zip: it failed to start (`c0000135`) on Windows and Wine. From **0.0.7** the runtime is linked statically and CI rejects any non-system DLL import. Not yet tried on real Windows hardware; frame rate under Proton was not measured (software-rendered virtual display).
+
 ### Built and unit-tested only (GitHub Actions, no display)
 
-`linux-x86_64` (Ubuntu 24.04), `linux-arm64` (Ubuntu 24.04 arm runner), `windows-x64` (MinGW-w64) and `macos-universal` (macOS 15, arm64 + x86_64): the binary builds and the CTest suite passes. The game has **not** been run on Windows or macOS.
+`linux-x86_64` (Ubuntu 24.04), `linux-arm64` (Ubuntu 24.04 arm runner), `windows-x64` (MinGW-w64) and `macos-universal` (macOS 15, arm64 + x86_64): the binary builds and the CTest suite passes. The game has **not** been run on macOS or on real Windows hardware (see Wine / Proton above).
 
 ### Not tested yet
 
@@ -118,7 +133,7 @@ If you run it on another device, the `log.txt` lines (video driver, renderer, fp
 - Native coverage is partial: only routines verified clean on the recorded runs are native (`src/native/native_profile.tsv`); 21 routines that write hardware ports the decomp does not model (watchdog, EEPROM pins, video control) and 7 with real differences stay interpreted. No "original slowdown" option yet.
 - The menu is a minimal built-in one (no RmlUi yet); no key rebinding, save states, CRT/xBRZ filters, or HD tile packs.
 - Only *Darius Gaiden* (`dariusg`) is supported; other F3 games are untested.
-- Release binaries are built for Linux x86_64/arm64, Windows x64 and macOS (universal). PortMaster / handheld packages and Windows arm64 are planned, not shipped.
+- Release binaries are built for Linux x86_64/arm64, Windows x64, macOS (universal) and a PortMaster zip (SDL2, arm64). Windows arm64 is planned, not shipped.
 - No timing compensation: the emulator paces itself at 58.94 Hz from the host clock.
 
 ## Bring Your Own Data

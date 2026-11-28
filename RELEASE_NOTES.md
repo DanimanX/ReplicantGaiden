@@ -1,3 +1,11 @@
+## ReplicantGaiden 0.0.7 — Windows build fix
+
+**Fixes**
+- **The Windows `.exe` did not start** in 0.0.6 and earlier: it needed MinGW's `libstdc++-6.dll`, `libgcc_s_seh-1.dll` and `libwinpthread-1.dll`, which were not in the zip (loader error `c0000135`). The runtime is now linked statically, so the `.exe` only imports DLLs that ship with Windows, and CI fails if that changes. Checked under Wine 11.22 (headless output bit-identical to Linux, windowed gameplay) and Proton Experimental (windowed gameplay).
+
+**Docs**
+- README: gameplay + menu GIF, Wine / Proton results.
+
 ## ReplicantGaiden 0.0.6 — handhelds: SDL2 build, Anbernic RG34XX at full speed
 
 **New**
