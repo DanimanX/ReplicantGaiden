@@ -224,7 +224,7 @@ static void write_result(es5510_t *esp, unsigned dest, unsigned reg, uint32_t va
 
 static void step(es5510_t *esp)
 {
-    /* Bit 0 of a source selects delay RAM. Destinations are REG/DOL masks. */
+    /* Operand routes select a register or DIL input, and REG/DOL destinations. */
     static const struct { bool alu_delay, mac_delay; uint8_t alu_dest, mac_dest; } select[16] = {
         {0,0,REG,REG}, {0,0,REG,DOL}, {0,0,REG,BOTH}, {0,1,REG,REG},
         {0,1,REG,BOTH}, {0,0,DOL,REG}, {0,1,DOL,REG}, {0,0,BOTH,REG},
@@ -243,6 +243,7 @@ static void step(es5510_t *esp)
     es5510_ram_cycle_t ram_pp = esp->previous_ram;
     esp->previous_ram = ram_p;
 
+    /* RAM reads reach DIL two instructions after issue. */
     if (ram_pp.operation != WRITE)
         esp->dil = ram_pp.io ? 0 : esp->dram[ram_pp.address];
     uint32_t dil = (uint32_t)(uint16_t)esp->dil << 8;
@@ -258,6 +259,8 @@ static void step(es5510_t *esp)
         ram_operations[ram_mode], ram_mode >= 6
     };
 
+    /* Commit the previous MAC before latching the next operands. The ALU
+       commits later in the same instruction, after those MAC operand reads. */
     if (esp->mac.write) {
         int64_t product = (int64_t)signed24(esp->mac.c) * signed24(esp->mac.d) * (1 << esp->mul_shift);
         esp->machl = product + (esp->mac.accumulate ? esp->machl : 0);
@@ -294,6 +297,7 @@ static void step(es5510_t *esp)
             esp->alu.b = dil;
     }
 
+    /* RAM writes and FIFO dumps consume DOL one instruction after issue. */
     if (ram_p.operation != READ) {
         if (ram_p.operation == WRITE && !ram_p.io)
             esp->dram[ram_p.address] = esp->dol[0];

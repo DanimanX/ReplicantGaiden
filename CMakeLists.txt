@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ReplicantGaiden C CXX)
+project(ReplicantGaiden VERSION 0.0.1 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
@@ -9,7 +9,21 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(RG_NATIVE "Link native C from external/Taitof3Decomp (ROM-derived, local builds only)" OFF)
-find_package(SDL3 REQUIRED CONFIG)
+option(RG_FETCH_SDL "Download and build SDL3 if no system SDL3 is found" ON)
+find_package(SDL3 CONFIG QUIET)
+if(NOT SDL3_FOUND)
+  if(NOT RG_FETCH_SDL)
+    message(FATAL_ERROR "SDL3 not found (install it or configure with -DRG_FETCH_SDL=ON)")
+  endif()
+  include(FetchContent)
+  set(SDL_STATIC ON CACHE BOOL "" FORCE)
+  set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+  set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+  set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+  set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(SDL3 URL https://github.com/libsdl-org/SDL/releases/download/release-3.2.20/SDL3-3.2.20.tar.gz)
+  FetchContent_MakeAvailable(SDL3)
+endif()
 
 # Musashi 68EC020 core (MIT), pre-generated ops in third_party/musashi
 add_library(musashi STATIC
@@ -20,6 +34,7 @@ add_library(musashi STATIC
 target_include_directories(musashi PUBLIC third_party/musashi)
 target_compile_options(musashi PRIVATE -w)
 target_link_libraries(musashi PUBLIC m)
+target_compile_definitions(musashi PUBLIC M68K_EMULATE_INT_ACK=1)
 
 add_library(miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC third_party/miniz)
@@ -32,6 +47,7 @@ target_compile_options(f3video PRIVATE -Wall -Wextra)
 add_executable(replicantgaiden src/host/main.cpp)
 target_link_libraries(replicantgaiden PRIVATE SDL3::SDL3 f3machine f3video)
 target_compile_options(replicantgaiden PRIVATE -Wall -Wextra)
+target_compile_definitions(replicantgaiden PRIVATE RG_VERSION="${PROJECT_VERSION}")
 
 add_library(romset STATIC src/host/romset.c)
 target_include_directories(romset PUBLIC src/host)
@@ -54,3 +70,11 @@ target_link_libraries(romcheck PRIVATE romset)
 
 add_executable(f3run tools/f3run.c)
 target_link_libraries(f3run PRIVATE f3machine)
+
+enable_testing()
+add_executable(test_eeprom tests/test_eeprom.c)
+target_link_libraries(test_eeprom PRIVATE f3machine)
+add_test(NAME eeprom COMMAND test_eeprom)
+set_tests_properties(eeprom PROPERTIES PASS_REGULAR_EXPRESSION "eeprom ok")
+add_test(NAME no_rom_message COMMAND replicantgaiden)
+set_tests_properties(no_rom_message PROPERTIES PASS_REGULAR_EXPRESSION "ROM not found" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})

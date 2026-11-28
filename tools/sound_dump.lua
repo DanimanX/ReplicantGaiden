@@ -28,12 +28,14 @@ tap(0xc00000, 0xc007ff, "en_dpram", false)
 tap(0xc80000, 0xc80003, "en_reset_clear", true)
 tap(0xc80100, 0xc80103, "en_reset_assert", true)
 emu.register_frame_done(function()
+  if not file then return end
   frame = frame + 1
   file:flush()
   if emu.time() >= duration then
     -- Keep the tap handles alive for the entire capture.
     for _, handler in ipairs(taps) do handler:remove() end
     file:close()
+    file = nil
     machine:exit()
   end
 end)

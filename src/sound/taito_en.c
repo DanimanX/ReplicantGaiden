@@ -537,7 +537,7 @@ int en_run(taito_en_t *en, int cycles)
 
 int en_render(taito_en_t *en, int16_t *stereo, int frames)
 {
-    if (frames <= 0)
+    if (frames <= 0 || !en->audio_count)
         return 0;
     unsigned count = (unsigned)frames < en->audio_count ? (unsigned)frames : en->audio_count;
     unsigned head = AUDIO_CAPACITY - en->audio_read;

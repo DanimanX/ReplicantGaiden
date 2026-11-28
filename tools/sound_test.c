@@ -65,6 +65,8 @@ static void write_le(unsigned char *bytes, uint32_t value, unsigned count)
 
 static int wave_write_header(FILE *file, uint32_t frames)
 {
+    if (frames > (UINT32_MAX - 36) / 4)
+        return 0;
     unsigned char header[44] = {
         'R','I','F','F', 0,0,0,0, 'W','A','V','E', 'f','m','t',' ',
         16,0,0,0, 1,0, 2,0, 0,0,0,0, 0,0,0,0, 4,0, 16,0, 'd','a','t','a'
@@ -158,7 +160,9 @@ static int replay(taito_en_t *en, FILE *commands, const wave_t *reference, FILE 
             if (state > 0 && event.cycle < end)
                 end = event.cycle;
             if (end > cycle) {
-                en_run(en, (int)(end - cycle));
+                int cycles = (int)(end - cycle);
+                if (en_run(en, cycles) != cycles)
+                    return 0;
                 cycle = end;
             }
             while (state > 0 && event.cycle == cycle) {

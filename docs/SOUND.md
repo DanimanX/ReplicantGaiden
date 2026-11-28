@@ -48,6 +48,7 @@ mkdir -p "$sound_ref/cfg" "$sound_ref/nvram"
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy RG_REF_DIR="$PWD/ref" \
   timeout 85s mame dariusg -rompath /mnt/DISK01/ROMS/arcade \
   -video none -sound sdl -noplugins -nothrottle -skip_gameinfo -samplerate 48000 \
+  -noreadconfig -nowriteconfig -inipath "$sound_ref" \
   -cfg_directory "$sound_ref/cfg" -nvram_directory "$sound_ref/nvram" \
   -snapshot_directory "$sound_ref" -input_directory "$sound_ref" \
   -autoboot_delay 0 -autoboot_script "$PWD/tools/sound_dump.lua" \
@@ -61,7 +62,7 @@ The test loads the game ROMs by CRC, replays writes in timestamp order and write
 
 ## Results and remaining differences
 
-The completed MAME 0.289 run produced 2,160,001 stereo frames and 2,117 captured writes. Lua collected the original tap handles after the startup writes at 14.137 s. The reference first crossed 10 PCM units at 18.404 s. Replaying the captured prefix alone therefore produced silence. The checked-in script retains the handles in its frame callback.
+The completed MAME 0.289 run produced 2,160,001 stereo frames and 2,117 captured writes. Lua collected the original tap handles after the startup writes at 14.137 s. The reference first crossed 10 PCM units at 18.404 s. Replaying the captured prefix alone therefore produced silence. The updated script retains the handles in its frame callback.
 
 A supplemental comparison used the MAME reset and startup writes followed by the local F3 main CPU's later attract-mode writes, using the captured EEPROM with the local CPU. The local write times were mapped to MAME time using two matching DPRAM ring pointer updates at 11.079 s and 14.133 s. That replay processed 2,126 writes and produced the following same-timestamp comparison against `ref/sound.wav`.
 
@@ -70,6 +71,6 @@ A supplemental comparison used the MAME reset and startup writes followed by the
 | Left | 0.880623 | 113.34 | 232.63 | 231.47 |
 | Right | 0.881633 | 113.35 | 233.63 | 232.49 |
 
-The first audible onset agreed within two 48 kHz frames. In one-second left-channel windows starting at 18, 20, 25, 30 and 35 s, shifting the replay eight frames later yielded Pearson r above 0.9994. At 40 s that window measured 0.694 with the same shift. A complete MAME command capture is needed to distinguish late command differences from device emulation differences. The supplemental WAV is `ref/sound_hybrid.wav`.
+The first audible onset agreed within three 48 kHz frames. In one-second left-channel windows starting at 18, 20, 25, 30 and 35 s, shifting the replay eight frames later yielded Pearson r above 0.9994. At 40 s that window measured 0.694 with the same shift. A complete MAME command capture is needed to distinguish late command differences from device emulation differences. The supplemental WAV is `ref/sound_hybrid.wav`.
 
 The DUART models the counter/timer, vector acknowledgement and transmit status needed by the board. Its UART receive datapath and serial bit timing are incomplete. The ESP implements the arithmetic, pipeline and delay-RAM paths used for effects. External DSP I/O and serial format timing remain unmodeled. MB8421 collision/BUSY timing and intra-instruction bus timing are approximate or absent. The resampler and end-to-end output latency differ from MAME's audio graph.

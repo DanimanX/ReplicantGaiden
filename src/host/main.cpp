@@ -11,6 +11,9 @@ extern "C" {
 #include "f3_video.h"
 }
 #include "settings.h"
+#ifndef RG_VERSION
+#define RG_VERSION "dev"
+#endif
 
 static f3_machine_t M;
 
@@ -134,7 +137,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_Window* win = SDL_CreateWindow("ReplicantGaiden", 320 * st.window_scale * 4 / 3 * 1, 240 * st.window_scale,
+    SDL_Window* win = SDL_CreateWindow("ReplicantGaiden " RG_VERSION, 320 * st.window_scale * 4 / 3 * 1, 240 * st.window_scale,
                                        SDL_WINDOW_RESIZABLE);
     SDL_Renderer* ren = win ? SDL_CreateRenderer(win, nullptr) : nullptr;
     if (!ren) { std::fprintf(stderr, "window failed: %s\n", SDL_GetError()); return 1; }
@@ -265,7 +268,7 @@ int main(int argc, char** argv) {
             std::snprintf(line[4], 64, "Volume: %d%%", st.volume);
             std::snprintf(line[5], 64, "Save settings and close");
             SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
-            SDL_RenderDebugText(ren, w / 2 - 170, h / 2 - 86, "ReplicantGaiden  -  Esc/Tab: close");
+            SDL_RenderDebugText(ren, w / 2 - 170, h / 2 - 86, "ReplicantGaiden " RG_VERSION "  -  Esc/Tab: close");
             for (int i = 0; i < NITEMS; i++) {
                 SDL_SetRenderDrawColor(ren, i == sel ? 255 : 170, i == sel ? 220 : 170, i == sel ? 60 : 170, 255);
                 SDL_RenderDebugTextFormat(ren, w / 2 - 170, h / 2 - 50 + i * 20, "%s %s", i == sel ? ">" : " ", line[i]);
