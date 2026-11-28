@@ -24,9 +24,9 @@ export CC=gcc-11 CXX=g++-11
 # firmware's own SDL2 is used, so this copy needs no video/audio backends.
 SDLV=2.0.14
 if [ ! -f /opt/sdl2/lib/cmake/SDL2/SDL2Config.cmake ]; then
-  wget -q "https://github.com/libsdl-org/SDL/releases/download/release-$SDLV/SDL2-$SDLV.tar.gz" -O /tmp/sdl2.tgz
+  wget -q "https://github.com/libsdl-org/SDL/archive/refs/tags/release-$SDLV.tar.gz" -O /tmp/sdl2.tgz
   tar xzf /tmp/sdl2.tgz -C /tmp
-  cmake -S /tmp/SDL2-$SDLV -B /tmp/sdl2-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/sdl2 \
+  cmake -S /tmp/SDL-release-$SDLV -B /tmp/sdl2-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/sdl2 \
         -DSDL_STATIC=OFF -DSDL_SHARED=ON -DVIDEO_X11=OFF -DVIDEO_WAYLAND=OFF -DVIDEO_OPENGL=OFF -DVIDEO_VULKAN=OFF >/dev/null
   cmake --build /tmp/sdl2-build >/dev/null
   cmake --install /tmp/sdl2-build >/dev/null
