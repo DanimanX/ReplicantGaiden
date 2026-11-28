@@ -20,7 +20,9 @@ static inline SDL_AudioStream* rg_audio_open(int hz) {
 #include <SDL_main.h>
 #include <cstdarg>
 #include <cstdio>
+#include <chrono>
 #include <cstring>
+#include <thread>
 #include <vector>
 #include "rg_font8x8.h"
 
@@ -102,7 +104,7 @@ static inline Uint64 SDL_GetTicksNS(void) {
     const Uint64 c = SDL_GetPerformanceCounter();
     return (Uint64)((double)c * 1e9 / (double)f);
 }
-static inline void SDL_DelayNS(Uint64 ns) { SDL_Delay((Uint32)(ns / 1000000ull)); }
+static inline void SDL_DelayNS(Uint64 ns) { std::this_thread::sleep_for(std::chrono::nanoseconds(ns)); }
 static inline int SDL_GetNumRenderDriversCompat(void) { return SDL_GetNumRenderDrivers(); }
 static inline const char* SDL_GetRenderDriver(int i) {
     static char names[16][32];
