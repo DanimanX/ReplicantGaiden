@@ -13,6 +13,7 @@ struct Settings {
     bool show_fps = false;
     bool fullscreen = false;
     int volume = 100;       // 0..100
+    std::string renderer = "auto";   // auto | vulkan | opengles2 | opengl | gpu | software (comma list = preference order)
     void load(const char* path) {
         FILE* f = std::fopen(path, "r");
         if (!f) return;
@@ -29,6 +30,7 @@ struct Settings {
             else if (k == "linear") linear = std::atoi(v) != 0;
             else if (k == "show_fps") show_fps = std::atoi(v) != 0;
             else if (k == "volume") volume = std::atoi(v);
+            else if (k == "renderer") renderer = v;
             else if (k == "fullscreen") fullscreen = std::atoi(v) != 0;
         }
         std::fclose(f);
@@ -40,8 +42,8 @@ struct Settings {
     void save(const char* path) const {
         FILE* f = std::fopen(path, "w");
         if (!f) return;
-        std::fprintf(f, "# ReplicantGaiden settings\nrom=%s\nwindow_scale=%d\nrender_scale=%d\naspect=%d\nlinear=%d\nshow_fps=%d\nfullscreen=%d\nvolume=%d\n",
-                     rom.c_str(), window_scale, render_scale, aspect, linear, show_fps, fullscreen, volume);
+        std::fprintf(f, "# ReplicantGaiden settings\nrom=%s\nwindow_scale=%d\nrender_scale=%d\naspect=%d\nlinear=%d\nshow_fps=%d\nfullscreen=%d\nvolume=%d\nrenderer=%s\n",
+                     rom.c_str(), window_scale, render_scale, aspect, linear, show_fps, fullscreen, volume, renderer.c_str());
         std::fclose(f);
     }
 };

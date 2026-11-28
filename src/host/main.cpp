@@ -51,6 +51,13 @@ static std::string find_rom(const Settings& s, int argc, char** argv) {
 struct MenuItem { const char* name; };
 
 int main(int argc, char** argv) {
+    for (int i = 1; i < argc; i++) if (!std::strcmp(argv[i], "--list-renderers")) {
+        if (!SDL_Init(SDL_INIT_VIDEO)) { std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError()); return 1; }
+        std::printf("video driver: %s\nrender drivers:", SDL_GetCurrentVideoDriver());
+        for (int k = 0; k < SDL_GetNumRenderDrivers(); k++) std::printf(" %s", SDL_GetRenderDriver(k));
+        std::printf("\n");
+        return 0;
+    }
     Settings st;
     st.load("settings.ini");
     std::string rom = find_rom(st, argc, argv);
@@ -167,11 +174,37 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    // Renderer preference: --renderer a,b,c > RG_RENDERER > settings.ini; "auto" lets SDL pick. --handheld is the
+    // profile for ARM handhelds (Mali/Panfrost/libmali on KMSDRM): fullscreen, GLES2 first, then Vulkan.
+    bool handheld = false;
+    std::string renderer_pref = st.renderer;
+    if (const char* e = std::getenv("RG_RENDERER")) renderer_pref = e;
+    for (int i = 1; i < argc; i++) {
+        if (!std::strcmp(argv[i], "--handheld")) handheld = true;
+        else if (!std::strcmp(argv[i], "--renderer") && i + 1 < argc) renderer_pref = argv[++i];
+    }
+    if (handheld) { st.fullscreen = true; if (renderer_pref == "auto") renderer_pref = "opengles2,vulkan,software"; }
     SDL_Window* win = SDL_CreateWindow("ReplicantGaiden " RG_VERSION, 320 * st.window_scale * 4 / 3 * 1, 240 * st.window_scale,
                                        SDL_WINDOW_RESIZABLE);
-    SDL_Renderer* ren = win ? SDL_CreateRenderer(win, nullptr) : nullptr;
+    SDL_Renderer* ren = nullptr;
+    if (win) {
+        // Try each requested driver in order; a driver the build/GPU lacks just falls through to the next.
+        std::string list = renderer_pref == "auto" ? "" : renderer_pref;
+        size_t pos = 0;
+        while (!ren && pos <= list.size() && !list.empty()) {
+            size_t c = list.find(',', pos);
+            std::string name = list.substr(pos, c == std::string::npos ? std::string::npos : c - pos);
+            pos = c == std::string::npos ? list.size() + 1 : c + 1;
+            if (!name.empty() && name != "auto") ren = SDL_CreateRenderer(win, name.c_str());
+            if (!ren && !name.empty()) std::fprintf(stderr, "renderer '%s' unavailable: %s\n", name.c_str(), SDL_GetError());
+        }
+        if (!ren) ren = SDL_CreateRenderer(win, nullptr);
+        if (!ren) ren = SDL_CreateRenderer(win, "software");
+    }
     if (!ren) { std::fprintf(stderr, "window failed: %s\n", SDL_GetError()); return 1; }
-    SDL_SetRenderVSync(ren, 0);
+    const char* renderer_name = SDL_GetRendererName(ren);
+    std::fprintf(stderr, "video driver %s, renderer %s\n", SDL_GetCurrentVideoDriver(), renderer_name ? renderer_name : "?");
+    SDL_SetRenderVSync(ren, handheld ? 1 : 0);
     if (st.fullscreen) SDL_SetWindowFullscreen(win, true);
 
     SDL_AudioSpec spec{SDL_AUDIO_S16, 2, EN_OUTPUT_HZ};
@@ -305,7 +338,7 @@ int main(int argc, char** argv) {
         }
         SDL_FRect dst{(w - dw) / 2, (h - dh) / 2, dw, dh};
         SDL_RenderTexture(ren, tex, nullptr, &dst);
-        if (st.show_fps) { SDL_SetRenderDrawColor(ren, 255, 255, 0, 255); SDL_RenderDebugTextFormat(ren, 4, 4, "%.1f fps", fps); }
+        if (st.show_fps) { SDL_SetRenderDrawColor(ren, 255, 255, 0, 255); SDL_RenderDebugTextFormat(ren, 4, 4, "%.1f fps %s", fps, renderer_name ? renderer_name : ""); }
         if (menu) {
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(ren, 0, 0, 0, 200);

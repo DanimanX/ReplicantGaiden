@@ -1,0 +1,13 @@
+# gptokeyb mapping for the keyboard defaults (Z X = buttons, 1 start, 5 coin, Esc menu); gamepads work natively.
+back = 5
+start = 1
+a = z
+b = x
+x = c
+y = v
+l1 = 2
+r1 = escape
+up = up
+down = down
+left = left
+right = right
