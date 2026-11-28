@@ -1,3 +1,20 @@
+## ReplicantGaiden 0.0.6 — handhelds: SDL2 build, Anbernic RG34XX at full speed
+
+**New**
+- **SDL2 handheld build** for firmwares whose SDL3 has no video driver (Knulli / Allwinner H700 has no DRM, so `kmsdrm` cannot start). Same sources through `src/host/sdl_compat.h`; it uses the firmware's own `libSDL2` (`mali` + `opengles2`, ALSA audio). The arm64 archive ships it as `replicantgaiden-sdl2`, and the **PortMaster zip** is built from it.
+- **PortMaster launcher**: controller preset taken from ProjectDural (PortMaster's mapping when set, built-in Anbernic RG34XX mapping otherwise, plus `gamecontrollerdb.txt`); detected gamepads are written to `log.txt`.
+- **Quit ReplicantGaiden** menu item (handhelds have no window close button).
+- Tested on an **Anbernic RG34XX with Knulli**, launched from EmulationStation: full speed in gameplay, 58.9–59 frames/s shown, 0 audio underruns. See README, "Tested devices".
+
+**Speed**
+- Emulation runs on its own paced thread; the main thread only presents new frames, so vsync can no longer stall the game. A video snapshot is handed over after every emulated frame.
+- **The ES5510 reverb DSP runs on its own worker thread.** The emulation thread queues every sample and host write in order and waits only when the sound CPU reads a DSP latch or the frame's audio is collected, so the output is bit-identical. On the RG34XX's 1.5 GHz Cortex-A53: 3000 frames 42.2 s -> 27.4 s; gameplay emulation 33–70 ms -> 10–17 ms per frame. `RG_AUDIO_THREAD=0` runs it inline.
+- Default render threads at x1: cores-1 on 2–4 core CPUs (7 ms per frame on the RG34XX instead of 18 ms).
+- Smaller bit-identical gains: ES5510 register fast paths, the per-instruction register save skipped in Musashi, sound-CPU instructions no longer looked up by the native hook, `-mtune=cortex-a53` for the handheld build.
+
+**Dev aids**
+- `RG_PROF=1` (per-component timing in headless runs), `RG_PRESS=5:100-110,1:300-310,...` (scripted input in the windowed build), `RG_PRESENT_BENCH=1`, `RG_NICE=0` (leave thread priorities alone).
+
 ## ReplicantGaiden 0.0.5 — full-screen menu
 
 **UI**
