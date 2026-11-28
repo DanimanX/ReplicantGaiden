@@ -151,6 +151,7 @@ int main(int argc, char** argv) {
     double audio_acc = 0;
     std::vector<int16_t> abuf;
 
+    std::vector<SDL_Gamepad*> pads;
     int tex_scale = 0;
     SDL_Texture* tex = nullptr;
     std::vector<uint32_t> pix;
@@ -166,6 +167,12 @@ int main(int argc, char** argv) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT) running = false;
+            if (e.type == SDL_EVENT_GAMEPAD_ADDED) { if (SDL_Gamepad* g = SDL_OpenGamepad(e.gdevice.which)) pads.push_back(g); }
+            if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+                for (size_t i = 0; i < pads.size(); i++)
+                    if (SDL_GetGamepadID(pads[i]) == e.gdevice.which) { SDL_CloseGamepad(pads[i]); pads.erase(pads.begin() + (long)i); break; }
+            }
+            if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) menu = !menu;
             if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
                 SDL_Keycode k = e.key.key;
                 if (k == SDLK_ESCAPE || k == SDLK_TAB) menu = !menu;
@@ -197,8 +204,23 @@ int main(int argc, char** argv) {
         hold(in0, 9, ks[SDL_SCANCODE_F1]); hold(in0, 8, ks[SDL_SCANCODE_F2]);
         hold(in1, 0, ks[SDL_SCANCODE_UP]); hold(in1, 1, ks[SDL_SCANCODE_DOWN]);
         hold(in1, 2, ks[SDL_SCANCODE_LEFT]); hold(in1, 3, ks[SDL_SCANCODE_RIGHT]);
+        uint8_t coin = 0xFE;
+        for (size_t pi = 0; pi < pads.size() && pi < 2; pi++) {
+            SDL_Gamepad* g = pads[pi];
+            const int jb = (int)pi * 4, bb = (int)pi * 4;
+            auto b = [&](SDL_GamepadButton x) { return SDL_GetGamepadButton(g, x); };
+            auto ax = [&](SDL_GamepadAxis a) { return (int)SDL_GetGamepadAxis(g, a); };
+            hold(in1, jb + 0, b(SDL_GAMEPAD_BUTTON_DPAD_UP) || ax(SDL_GAMEPAD_AXIS_LEFTY) < -12000);
+            hold(in1, jb + 1, b(SDL_GAMEPAD_BUTTON_DPAD_DOWN) || ax(SDL_GAMEPAD_AXIS_LEFTY) > 12000);
+            hold(in1, jb + 2, b(SDL_GAMEPAD_BUTTON_DPAD_LEFT) || ax(SDL_GAMEPAD_AXIS_LEFTX) < -12000);
+            hold(in1, jb + 3, b(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || ax(SDL_GAMEPAD_AXIS_LEFTX) > 12000);
+            hold(in0, bb + 0, b(SDL_GAMEPAD_BUTTON_SOUTH)); hold(in0, bb + 1, b(SDL_GAMEPAD_BUTTON_EAST));
+            hold(in0, bb + 2, b(SDL_GAMEPAD_BUTTON_WEST));  hold(in0, bb + 3, b(SDL_GAMEPAD_BUTTON_NORTH));
+            hold(in0, 12 + (int)pi, b(SDL_GAMEPAD_BUTTON_START));
+            if (!menu && b(SDL_GAMEPAD_BUTTON_BACK)) coin &= (uint8_t)~(0x10 << pi);
+        }
         M.in0 = in0; M.in1 = in1;
-        M.coin_pins = (uint8_t)(0xFE & ~((!menu && ks[SDL_SCANCODE_5]) ? 0x10 : 0));
+        M.coin_pins = (uint8_t)(coin & ~((!menu && ks[SDL_SCANCODE_5]) ? 0x10 : 0));
 
         Uint64 now = SDL_GetTicksNS();
         acc += (double)(now - last); last = now;

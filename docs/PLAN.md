@@ -61,23 +61,23 @@ Single CMake project for desktop; ProjectDural-style shell scripts for the two P
 - **Controls**: rebind keyboard/pad, 2P, hot-plug.
 - **Extras**: save states, stage select / cheats (via RAM pokes), "native coverage" debug page.
 
-## Phases
+## Phases (status at 0.0.1)
 
-| # | Phase | Done when |
+| # | Phase | Status |
 |---|---|---|
-| 1 | Repo scaffold: CMake, README with banner, licences, Taitof3Decomp as submodule, deps fetch | builds an empty SDL3 window on Linux x86_64 |
-| 2 | Interpreter-only machine: romset loader, memory map, Musashi main CPU, IRQs, EEPROM, inputs | boots to attract (RAM matches MAME at frame N) |
-| 3 | F3 video port (software, 320×232) | attract + stage 1 visually match MAME |
-| 4 | Sound: 68000 + ES5505 + ES5510 + DPRAM | music/SFX audible and correct |
-| 5 | (optional, `RG_NATIVE`) Native hooks + journal + `--verify` | all 2606 functions hooked, mismatch report generated |
-| 6 | Host UI: RmlUi menus, settings.ini, controls, save states | menus complete |
-| 7 | Internal resolution scaling (GPU render at 1x-4x+), optional filters/CRT | selectable in menu |
-| 8 | Desktop packaging: Win/Linux/macOS × x64/arm64 + CI | 6 artefacts from CI |
-| 9 | PortMaster GLES (Mali) + Vulkan aarch64 | zips run on H700 / RK3566 at full speed |
+| 1 | Repo scaffold: CMake, README, licences, decomp submodule | **Done** — SDL3 window, FetchContent fallback, CTest, CI |
+| 2 | Interpreter-only machine: romset loader, memory map, Musashi, IRQs, EEPROM, inputs | **Done** — boots from power-on; EEPROM + watchdog behave like MAME |
+| 3 | F3 video port | **Done** — pixel-identical to MAME on 4 attract frames (sprite lag 2) |
+| 4 | Sound: 68000 + ES5505 + ES5510 + DPRAM | **Done** — ~0.998 correlation with MAME's audio on aligned windows |
+| 5 | (optional, `RG_NATIVE`) native hooks + journal + `--verify` | Not started |
+| 6 | Host UI: menus, settings.ini, controls, save states | **Partial** — built-in SDL menu (resolution, aspect, filter, volume, FPS), settings.ini, keyboard + gamepad; RmlUi, rebinding and save states pending |
+| 7 | Internal resolution scaling, filters | **Partial** — 1x–4x geometry re-rasterisation, bilinear/nearest; CRT/xBRZ/ScaleFX pending |
+| 8 | Desktop packaging + CI | **Done for 0.0.1** — Linux x86_64/arm64, Windows x64, macOS universal via GitHub Actions |
+| 9 | PortMaster GLES (Mali) + Vulkan aarch64 | Not started |
 
 ## Decisions (2026-11-28)
 
 1. **Architecture**: hybrid kept, but the **public/default build is interpreter-only** (Musashi). Native C from Taitof3Decomp sits behind `-DRG_NATIVE=ON` (OFF by default), only for local builds and `--verify`.
 2. **Distribution**: releases ship no ROM and no ROM-derived code (same line as ProjectDural).
 3. **Decomp link**: git submodule `external/Taitof3Decomp`.
-4. **"Mejorar texturas"** = **selectable internal resolution** (1x-4x+), not AI-upscaled ROM packs. Consequence: phase 3 must be built so tilemaps/sprites/line RAM can render at N x native on the GPU (SDL_GPU), with a software 320x232 path as the reference for matching MAME. Post filters (xBRZ/ScaleFX/CRT) are optional extras; HD tile packs are dropped from scope.
+4. **"Mejorar texturas"** = **selectable internal resolution** (1x-4x+), not AI-upscaled ROM packs. Consequence: phase 3 must be built so tilemaps/sprites/line RAM can render at N x native on the GPU (SDL_GPU), with a software 320x232 path as the reference for matching MAME. Post filters (xBRZ/ScaleFX/CRT) are optional extras; HD tile packs are dropped from scope. (Done in 0.0.1: `f3v_render(..., scale)`.)
