@@ -10,8 +10,6 @@
 #define RG_EV_BTN_WHICH(e)      ((e).gbutton.which)
 #define RG_EV_KEY(e)            ((e).key.key)
 #define RG_WINDOW_FULLSCREEN    SDL_WINDOW_FULLSCREEN
-#define RG_WINDOW_GL            0
-static inline void rg_prepare_gl(void) {}
 static inline SDL_AudioStream* rg_audio_open(int hz) {
     SDL_AudioSpec spec{SDL_AUDIO_S16, 2, hz};
     SDL_AudioStream* s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
@@ -34,17 +32,6 @@ static inline SDL_AudioStream* rg_audio_open(int hz) {
 #define RG_EV_BTN_WHICH(e)      ((e).cbutton.which)
 #define RG_EV_KEY(e)            ((e).key.keysym.sym)
 #define RG_WINDOW_FULLSCREEN    SDL_WINDOW_FULLSCREEN_DESKTOP
-#define RG_WINDOW_GL            SDL_WINDOW_OPENGL
-// Ask for the GLES2 context the framebuffer expects (RGBA8888, double buffered) when the window is created. Left to SDL's
-// renderer, the window is recreated with its default 3/3/2-bit attributes, and on fbdev/Mali (Knulli, H700) every swap then
-// waits two vsyncs (measured: 30-36 fps present rate with an empty scene).
-static inline void rg_prepare_gl(void) {
-    SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-}
 
 // ---- types / constants -------------------------------------------------------------------------------------------
 typedef SDL_GameController SDL_Gamepad;
