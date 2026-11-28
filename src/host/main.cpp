@@ -493,12 +493,15 @@ int main(int argc, char** argv) {
                     else { SDL_PutAudioStreamData(astream, abuf.data(), got * 4); as.started = true; }
                     as.sum_ms += q_ms; as.n++; as.min_ms = std::min(as.min_ms, q_ms); as.max_ms = std::max(as.max_ms, q_ms);
                 }
+                // Hand the picture over after every frame, not once per loop pass: when a frame costs more than its period the
+                // thread emulates 2-3 in a row, and showing only the last would cut the displayed rate to a third.
+                pending = !avideo->submit(SH.lagged(sprite_lag()), scale_a.load());
             }
             if (ran) {
                 { std::lock_guard<std::mutex> l(smu); ph_emu.add((double)(SDL_GetTicksNS() - now) / 1e6); }
                 ring_a.store(f3_audio_pending(&M));
             }
-            if (ran || pending || resubmit_a.exchange(false))
+            if (pending || resubmit_a.exchange(false))
                 pending = !avideo->submit(SH.lagged(sprite_lag()), scale_a.load());   // dropped (and retried) while the render thread is busy
             // Time left until the next frame is due: what is still in `acc` minus the time this iteration already spent.
             const double rem = frame_ns - acc - (double)(SDL_GetTicksNS() - now);
