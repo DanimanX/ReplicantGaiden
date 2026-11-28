@@ -38,6 +38,7 @@ typedef struct {
     f3_sound_hooks_t snd;
     taito_en_t *en;                /* sound board (68000 + ES5505 + ES5510) */
     int sound_cycle_carry;
+    int frame_overshoot;           /* cycles the last frame ran past its budget, repaid by the next */
     /* host inputs, active low like the hardware; 1 = released */
     uint16_t in0;                  /* buttons/start/service/tilt (IN.0 low half) */
     uint16_t in1;                  /* joysticks P1/P2 in bits 0..7 (bits 8..15 must stay 1) */
@@ -63,6 +64,7 @@ void f3_free(f3_machine_t *m);
 long long f3_cycles_now(void);                /* monotonic, valid inside Musashi callbacks */
 void f3_reset(f3_machine_t *m);               /* power-on: clears RAM */
 void f3_soft_reset(f3_machine_t *m);          /* watchdog reset: CPU + sound board, RAM kept */
+int  f3_audio_pending(const f3_machine_t *m);   /* sound frames produced but not yet drained */
 int  f3_audio_render(f3_machine_t *m, int16_t *stereo, int frames); /* interleaved L/R at EN_OUTPUT_HZ */
 void f3_run_frame(f3_machine_t *m);           /* ~16 MHz / 58.94 Hz of CPU time, IRQ2 then IRQ3 */
 /* Bus accessors and RAM lookup for the native layer. f3_ram_ptr returns NULL outside RAM/ROM. */

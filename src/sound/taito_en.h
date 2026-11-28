@@ -29,6 +29,8 @@ uint8_t en_dpram_read8(taito_en_t *en, unsigned offset);
 void en_dpram_write8(taito_en_t *en, unsigned offset, uint8_t data);
 /* Drain up to frames interleaved signed 16-bit stereo frames at EN_OUTPUT_HZ. */
 int en_render(taito_en_t *en, int16_t *stereo, int frames);
+/* Frames produced by the board and not yet drained by en_render (ring holds 65536). */
+int en_audio_pending(const taito_en_t *en);
 
 typedef struct en_musashi_bus {
     unsigned (*read8)(taito_en_t *en, unsigned address);

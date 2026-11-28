@@ -535,6 +535,8 @@ int en_run(taito_en_t *en, int cycles)
     return cycles;
 }
 
+int en_audio_pending(const taito_en_t *en) { return (int)en->audio_count; }
+
 int en_render(taito_en_t *en, int16_t *stereo, int frames)
 {
     if (frames <= 0 || !en->audio_count)

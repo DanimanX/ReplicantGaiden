@@ -207,40 +207,54 @@ void f3_free(f3_machine_t *m) { if (m->en) en_destroy(m->en); m->en = NULL; rg_r
 
 /* Run the main CPU for `cycles`, interleaving the sound CPU in short slices so the DPRAM
    handshake sees both sides advance together. */
-static void run_cycles(f3_machine_t *m, int cycles) {
+/* Musashi cycles per real second: one frame (IRQ2 at line 256 + 10000 cycles) lasts 1/58.94 s. */
+#define RG_FRAME_MUSASHI_CYCLES ((double)((int)F3_FRAME_CYCLES * 256 / 262 + 10000))
+#define RG_TIME_HZ ((long long)(RG_FRAME_MUSASHI_CYCLES * 58.94))
+
+/* Returns the overshoot (cycles consumed beyond the request: the last instruction or a native call charging its cost). */
+static int run_cycles(f3_machine_t *m, int cycles) {
     const int SLICE = 1000;
     while (cycles > 0) {
-        if (m->break_hit) return;
+        if (m->break_hit) return 0;
         int n = m->break_pc ? 1 : (cycles < SLICE ? cycles : SLICE);
         int done = m68k_execute(n);
         if (done <= 0 && !m->native_charged) done = n;
         done += (int)m->native_charged; m->native_charged = 0;      /* native calls spend emulated time too */
-        if (m->break_pc && m68k_get_reg(NULL, M68K_REG_PC) == m->break_pc) { m->break_hit = 1; return; }
+        if (m->break_pc && m68k_get_reg(NULL, M68K_REG_PC) == m->break_pc) { m->break_hit = 1; return 0; }
         cycles -= done;
         m->cycles_total += done;
         if (m->wd_enabled && (m->wd_left -= done) <= 0) f3_soft_reset(m);
-        rg_eeprom_advance(&m->eeprom, (uint32_t)((long long)done * 1000000000LL / F3_CPU_HZ));
+        rg_eeprom_advance(&m->eeprom, (uint32_t)((long long)done * 1000000000LL / RG_TIME_HZ));
         long long sc = (long long)done * EN_CPU_HZ + m->sound_cycle_carry;
-        int scyc = (int)(sc / F3_CPU_HZ);
-        m->sound_cycle_carry = (int)(sc % F3_CPU_HZ);
+        int scyc = (int)(sc / RG_TIME_HZ);
+        m->sound_cycle_carry = (int)(sc % RG_TIME_HZ);
         if (scyc > 0 && m->en) en_run(m->en, scyc);
     }
+    return -cycles;
 }
 
 void f3_run_frame(f3_machine_t *m) {
     G = m;
+    /* Frame structure kept from 0.0.1 because it is what reproduces MAME's game behaviour: IRQ2 at vblank (line 256 of
+       262), IRQ3 10000 cycles later. That is FRAME_CYCLES Musashi cycles per frame (> F3_FRAME_CYCLES: Musashi's 68020
+       instruction timing is ~1.4 % shorter than MAME's for this code, so the frame needs more of its cycles to hold the
+       same amount of game logic). One frame is still exactly 1/58.94 s of real time, so time-based devices (sound board,
+       EEPROM) are scaled by RG_TIME_HZ below instead of the nominal 16 MHz. */
     const int total = (int)F3_FRAME_CYCLES;          /* 271461 */
     const int to_vblank = total * 256 / 262;
-    run_cycles(m, to_vblank);
+    int carry = m->frame_overshoot;                   // cycles the previous frame ran past its end: repay them now
+    int ov = run_cycles(m, to_vblank - carry);
 #ifdef RG_NATIVE
     for (int g = 0; g < 4000 && f3_native_verify_pending(); g++) run_cycles(m, 500);   /* let a verified call finish before the IRQ */
 #endif
     m68k_set_irq(2);                                  /* vblank */
-    run_cycles(m, 10000);
+    ov = run_cycles(m, 10000 - ov);
+    m->frame_overshoot = ov;
     m68k_set_irq(3);                                  /* video sync, ~10000 cycles later */
-    run_cycles(m, total - to_vblank - 10000);
     m->frame++;
 }
+
+int f3_audio_pending(const f3_machine_t *m) { return m->en ? en_audio_pending(m->en) : 0; }
 
 int f3_audio_render(f3_machine_t *m, int16_t *stereo, int frames) {
     return m->en ? en_render(m->en, stereo, frames) : 0;

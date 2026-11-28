@@ -1,6 +1,7 @@
 // ReplicantGaiden host: window, input, pacing, settings, in-game menu.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -140,6 +141,7 @@ int main(int argc, char** argv) {
             }
             f3_run_frame(&M);
             SH.push(M.spr);
+            if (std::getenv("RG_AUDIO_PENDING") && f % 3600 == 3599) std::fprintf(stderr, "frame %d: sound ring pending %d, cycles/frame %.1f\n", f + 1, f3_audio_pending(&M), (double)M.cycles_total / (f + 1));
             if (wavpath) {
                 aacc += (double)(int)EN_OUTPUT_HZ / 58.94;
                 int want = (int)aacc; aacc -= want;
@@ -237,6 +239,39 @@ int main(int argc, char** argv) {
     double fps = 0; int fps_frames = 0; Uint64 fps_t = last;
     const int NITEMS = 6;
     int notice_frames = 480;
+    struct AudioStats {
+        bool ctrl = true, started = false;
+        double target_ms = 80, cap_ms = 300, ratio = 1.0, sum_ms = 0, min_ms = 1e9, max_ms = 0;
+        unsigned long long n = 0, drops = 0, underruns = 0, drops_total = 0, underruns_total = 0;
+    } as;
+    if (const char* c = std::getenv("RG_AUDIO_CTRL")) as.ctrl = std::atoi(c) != 0;
+    if (!as.ctrl) { as.cap_ms = 200; }                                     // previous behaviour: fixed ~200 ms cap, no rate control
+    if (const char* c = std::getenv("RG_AUDIO_TARGET_MS")) as.target_ms = std::atof(c);
+    Uint64 stat_t = SDL_GetTicksNS(), t_start = stat_t;
+    std::fprintf(stderr, "audio: driver %s, rate control %s, target %.0f ms, cap %.0f ms\n",
+                 SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?", as.ctrl ? "on" : "off", as.target_ms, as.cap_ms);
+    auto menu_key = [&](SDL_Keycode k) {
+        if (k == SDLK_UP) sel = (sel + NITEMS - 1) % NITEMS;
+        if (k == SDLK_DOWN) sel = (sel + 1) % NITEMS;
+        int d = (k == SDLK_RIGHT) - (k == SDLK_LEFT);
+        if (d || k == SDLK_RETURN) {
+            if (!d) d = 1;
+            if (sel == 0) st.render_scale = (st.render_scale - 1 + d + 4) % 4 + 1;
+            if (sel == 1) st.aspect = (st.aspect + d + 3) % 3;
+            if (sel == 2) st.linear = !st.linear;
+            if (sel == 3) st.show_fps = !st.show_fps;
+            if (sel == 4) st.volume = SDL_clamp(st.volume + (k == SDLK_RETURN ? 0 : d * 10), 0, 100);
+            if (sel == 5) { st.save("settings.ini"); menu = false; }
+        }
+    };
+    // Gamepad menu: Select+Start toggles it (Guide is captured by Steam). Back alone = coin, but only on release and only if
+    // it was not part of the combo, so opening the menu never inserts a coin; Start is masked while Back is held.
+    bool back_used[2] = {false, false};
+    Uint64 coin_until[2] = {0, 0};
+    auto pad_index = [&](SDL_JoystickID id) -> int {
+        for (size_t i = 0; i < pads.size() && i < 2; i++) if (SDL_GetGamepadID(pads[i]) == id) return (int)i;
+        return -1;
+    };
 
     while (running) {
         SDL_Event e;
@@ -247,26 +282,36 @@ int main(int argc, char** argv) {
                 for (size_t i = 0; i < pads.size(); i++)
                     if (SDL_GetGamepadID(pads[i]) == e.gdevice.which) { SDL_CloseGamepad(pads[i]); pads.erase(pads.begin() + (long)i); break; }
             }
-            if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) menu = !menu;
+            if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+                const bool down = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+                const int bi = e.gbutton.button;
+                const int pi = pad_index(e.gbutton.which);
+                SDL_Gamepad* g = pi >= 0 ? pads[(size_t)pi] : nullptr;
+                if (down && bi == SDL_GAMEPAD_BUTTON_GUIDE) menu = !menu;
+                if (g && down && (bi == SDL_GAMEPAD_BUTTON_START || bi == SDL_GAMEPAD_BUTTON_BACK) &&
+                    SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_START) && SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_BACK)) {
+                    menu = !menu;
+                    back_used[pi] = true;
+                }
+                if (g && !down && bi == SDL_GAMEPAD_BUTTON_BACK) {
+                    if (!back_used[pi]) coin_until[pi] = SDL_GetTicksNS() + 120000000ull;   // coin pulse on release
+                    back_used[pi] = false;
+                }
+                if (down && menu && bi != SDL_GAMEPAD_BUTTON_START && bi != SDL_GAMEPAD_BUTTON_BACK) {
+                    if (bi == SDL_GAMEPAD_BUTTON_DPAD_UP) menu_key(SDLK_UP);
+                    else if (bi == SDL_GAMEPAD_BUTTON_DPAD_DOWN) menu_key(SDLK_DOWN);
+                    else if (bi == SDL_GAMEPAD_BUTTON_DPAD_LEFT) menu_key(SDLK_LEFT);
+                    else if (bi == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) menu_key(SDLK_RIGHT);
+                    else if (bi == SDL_GAMEPAD_BUTTON_SOUTH) menu_key(SDLK_RETURN);
+                    else if (bi == SDL_GAMEPAD_BUTTON_EAST) menu = false;
+                }
+            }
             if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
                 SDL_Keycode k = e.key.key;
                 if (k == SDLK_ESCAPE || k == SDLK_TAB) menu = !menu;
                 else if (k == SDLK_F11) { st.fullscreen = !st.fullscreen; SDL_SetWindowFullscreen(win, st.fullscreen); }
                 else if (k == SDLK_P) paused = !paused;
-                else if (menu) {
-                    if (k == SDLK_UP) sel = (sel + NITEMS - 1) % NITEMS;
-                    if (k == SDLK_DOWN) sel = (sel + 1) % NITEMS;
-                    int d = (k == SDLK_RIGHT) - (k == SDLK_LEFT);
-                    if (d || k == SDLK_RETURN) {
-                        if (!d) d = 1;
-                        if (sel == 0) st.render_scale = (st.render_scale - 1 + d + 4) % 4 + 1;
-                        if (sel == 1) st.aspect = (st.aspect + d + 3) % 3;
-                        if (sel == 2) st.linear = !st.linear;
-                        if (sel == 3) st.show_fps = !st.show_fps;
-                        if (sel == 4) st.volume = SDL_clamp(st.volume + (k == SDLK_RETURN ? 0 : d * 10), 0, 100);
-                        if (sel == 5) { st.save("settings.ini"); menu = false; }
-                    }
-                }
+                else if (menu) menu_key(k);
             }
         }
         // input (active low)
@@ -291,8 +336,8 @@ int main(int argc, char** argv) {
             hold(in1, jb + 3, b(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || ax(SDL_GAMEPAD_AXIS_LEFTX) > 12000);
             hold(in0, bb + 0, b(SDL_GAMEPAD_BUTTON_SOUTH)); hold(in0, bb + 1, b(SDL_GAMEPAD_BUTTON_EAST));
             hold(in0, bb + 2, b(SDL_GAMEPAD_BUTTON_WEST));  hold(in0, bb + 3, b(SDL_GAMEPAD_BUTTON_NORTH));
-            hold(in0, 12 + (int)pi, b(SDL_GAMEPAD_BUTTON_START));
-            if (!menu && b(SDL_GAMEPAD_BUTTON_BACK)) coin &= (uint8_t)~(0x10 << pi);
+            hold(in0, 12 + (int)pi, b(SDL_GAMEPAD_BUTTON_START) && !b(SDL_GAMEPAD_BUTTON_BACK) && !back_used[pi]);
+            if (!menu && SDL_GetTicksNS() < coin_until[pi]) coin &= (uint8_t)~(0x10 << pi);
         }
         M.in0 = in0; M.in1 = in1;
         M.coin_pins = (uint8_t)(coin & ~((!menu && ks[SDL_SCANCODE_5]) ? 0x10 : 0));
@@ -311,12 +356,36 @@ int main(int argc, char** argv) {
                 int got = f3_audio_render(&M, abuf.data(), want);
                 if (astream && got > 0) {
                     for (int16_t& v : abuf) v = (int16_t)(v * st.volume / 100);
-                    if (SDL_GetAudioStreamQueued(astream) < EN_OUTPUT_HZ / 5 * 4)   // keep latency under ~200 ms
-                        SDL_PutAudioStreamData(astream, abuf.data(), got * 4);
+                    const int queued = SDL_GetAudioStreamQueued(astream);      // bytes, 4 per stereo frame
+                    const double q_ms = queued / 4.0 * 1000.0 / (double)(int)EN_OUTPUT_HZ;
+                    if (as.ctrl) {
+                        // The emulation clock (system timer) and the audio device clock drift apart. Instead of dropping or
+                        // starving, nudge the playback rate (+-1 %, inaudible) so the queue stays near the target.
+                        double want_ratio = 1.0 + 0.02 * ((q_ms - as.target_ms) / as.target_ms);
+                        want_ratio = SDL_clamp(want_ratio, 0.99, 1.01);
+                        as.ratio += (want_ratio - as.ratio) * 0.05;
+                        SDL_SetAudioStreamFrequencyRatio(astream, (float)as.ratio);
+                    }
+                    if (queued == 0 && as.started) as.underruns++;
+                    if (q_ms > as.cap_ms) as.drops++;
+                    else { SDL_PutAudioStreamData(astream, abuf.data(), got * 4); as.started = true; }
+                    as.sum_ms += q_ms; as.n++; as.min_ms = std::min(as.min_ms, q_ms); as.max_ms = std::max(as.max_ms, q_ms);
                 }
             }
         }
         if (now - fps_t > 1000000000ull) { fps = fps_frames * 1e9 / (double)(now - fps_t); fps_frames = 0; fps_t = now; }
+        if (now - stat_t >= 10000000000ull) {        // one line every 10 s into the log
+            as.drops_total += as.drops; as.underruns_total += as.underruns;
+            std::fprintf(stderr, "[%6.0fs] fps %.1f | audio queue ms min/avg/max %.0f/%.0f/%.0f ratio %.4f drops %llu underruns %llu (total %llu/%llu)",
+                         (double)(now - t_start) / 1e9, fps, as.n ? as.min_ms : 0.0, as.n ? as.sum_ms / (double)as.n : 0.0, as.max_ms,
+                         as.ratio, as.drops, as.underruns, as.drops_total, as.underruns_total);
+            std::fprintf(stderr, " | sound ring %d", f3_audio_pending(&M));
+#ifdef RG_NATIVE
+            { f3_native_stats_t ns; f3_native_stats(&ns); std::fprintf(stderr, " | native calls %llu bail %llu", ns.calls, ns.bailouts); }
+#endif
+            std::fprintf(stderr, "\n");
+            as.sum_ms = 0; as.n = 0; as.min_ms = 1e9; as.max_ms = 0; as.drops = 0; as.underruns = 0; stat_t = now;
+        }
 
         if (tex_scale != st.render_scale) {
             if (tex) SDL_DestroyTexture(tex);

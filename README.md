@@ -35,10 +35,10 @@ First boot with an empty `eeprom.nv` shows "WAIT A MOMENT" for a few seconds: th
 |---|---|---|
 | Move | Arrow keys | D-pad / left stick |
 | Buttons 1–4 | Z X C V | A B X Y |
-| Coin | 5 | Back |
+| Coin | 5 | Back (inserted when released, so Select+Start never adds a coin) |
 | Start | 1 (P1), 2 (P2) | Start |
 | Service / test | F1 / F2 | — |
-| Menu | Esc or Tab | Guide |
+| Menu | Esc or Tab | **Select + Start** (Back + Start; Guide also works). In the menu: D-pad to move/change, A to select, B to close |
 | Pause / fullscreen | P / F11 | — |
 
 `settings.ini` keys: `rom`, `window_scale`, `render_scale` (1–4), `aspect` (0 = 4:3, 1 = integer, 2 = stretch), `linear`, `show_fps`, `fullscreen`, `volume`.
