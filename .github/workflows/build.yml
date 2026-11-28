@@ -72,11 +72,11 @@ jobs:
       - name: Build SDL2 handheld variant (arm64)
         if: matrix.name == 'linux-arm64'
         run: |
-          # Handhelds (Knulli/muOS on Mali) only have a working libSDL2; link it dynamically (soname libSDL2-2.0.so.0).
-          sudo apt-get install -y --no-install-recommends libsdl2-dev
-          cmake -S . -B build-sdl2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG_SDL2=ON -DCMAKE_C_FLAGS=-mtune=cortex-a53 -DCMAKE_CXX_FLAGS=-mtune=cortex-a53
-          cmake --build build-sdl2 --parallel --target replicantgaiden
-          readelf -d build-sdl2/replicantgaiden | grep NEEDED
+          # Handhelds (Knulli/ArkOS/muOS on Mali) only have a working libSDL2; link it dynamically (soname libSDL2-2.0.so.0).
+          # Built in an ubuntu:18.04 container (glibc 2.27, static libstdc++) so it also runs on old firmwares such as
+          # ArkOS (glibc 2.30); a build on this runner would need glibc 2.38.
+          docker run --rm -v "$PWD":/src -w /src ubuntu:18.04 tools/build_handheld_legacy.sh
+          mkdir -p build-sdl2 && cp build-legacy/replicantgaiden build-sdl2/replicantgaiden
 
       - name: Package
         id: pkg
