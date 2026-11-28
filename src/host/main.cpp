@@ -1,6 +1,5 @@
 // ReplicantGaiden host: window, input, pacing, settings, in-game menu.
-#include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h>
+#include "sdl_compat.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -302,10 +301,8 @@ int main(int argc, char** argv) {
     SDL_SetRenderVSync(ren, handheld ? 1 : 0);
     if (st.fullscreen) SDL_SetWindowFullscreen(win, true);
 
-    SDL_AudioSpec spec{SDL_AUDIO_S16, 2, EN_OUTPUT_HZ};
-    SDL_AudioStream* astream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-    if (astream) SDL_ResumeAudioStreamDevice(astream);
-    else std::fprintf(stderr, "audio unavailable: %s\n", SDL_GetError());
+    SDL_AudioStream* astream = rg_audio_open((int)EN_OUTPUT_HZ);
+    if (!astream) std::fprintf(stderr, "audio unavailable: %s\n", SDL_GetError());
     double audio_acc = 0;
     std::vector<int16_t> abuf;
 
@@ -321,7 +318,7 @@ int main(int argc, char** argv) {
     double acc = 0;
     const double frame_ns = 1e9 / 58.94;
     double fps = 0; int fps_frames = 0; Uint64 fps_t = last;
-    const int NITEMS = 6;
+    const int NITEMS = 7;
     int notice_frames = 480;
     struct AudioStats {
         bool ctrl = true, started = false;
@@ -351,6 +348,7 @@ int main(int argc, char** argv) {
             if (sel == 3) st.show_fps = !st.show_fps;
             if (sel == 4) st.volume = SDL_clamp(st.volume + (k == SDLK_RETURN ? 0 : d * 10), 0, 100);
             if (sel == 5) { st.save("settings.ini"); menu = false; }
+            if (sel == 6) { st.save("settings.ini"); running = false; }
         }
     };
     // Gamepad menu: Select+Start toggles it (Guide is captured by Steam). Back alone = coin, but only on release and only if
@@ -366,15 +364,15 @@ int main(int argc, char** argv) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_QUIT) running = false;
-            if (e.type == SDL_EVENT_GAMEPAD_ADDED) { if (SDL_Gamepad* g = SDL_OpenGamepad(e.gdevice.which)) pads.push_back(g); }
+            if (e.type == SDL_EVENT_GAMEPAD_ADDED) { if (SDL_Gamepad* g = SDL_OpenGamepad(RG_EV_PAD_WHICH(e))) pads.push_back(g); }
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
                 for (size_t i = 0; i < pads.size(); i++)
-                    if (SDL_GetGamepadID(pads[i]) == e.gdevice.which) { SDL_CloseGamepad(pads[i]); pads.erase(pads.begin() + (long)i); break; }
+                    if (SDL_GetGamepadID(pads[i]) == RG_EV_PAD_WHICH(e)) { SDL_CloseGamepad(pads[i]); pads.erase(pads.begin() + (long)i); break; }
             }
             if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
                 const bool down = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-                const int bi = e.gbutton.button;
-                const int pi = pad_index(e.gbutton.which);
+                const int bi = RG_EV_BTN(e);
+                const int pi = pad_index(RG_EV_BTN_WHICH(e));
                 SDL_Gamepad* g = pi >= 0 ? pads[(size_t)pi] : nullptr;
                 if (down && bi == SDL_GAMEPAD_BUTTON_GUIDE) menu = !menu;
                 if (g && down && (bi == SDL_GAMEPAD_BUTTON_START || bi == SDL_GAMEPAD_BUTTON_BACK) &&
@@ -396,7 +394,7 @@ int main(int argc, char** argv) {
                 }
             }
             if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
-                SDL_Keycode k = e.key.key;
+                SDL_Keycode k = RG_EV_KEY(e);
                 if (k == SDLK_ESCAPE || k == SDLK_TAB) menu = !menu;
                 else if (k == SDLK_F11) { st.fullscreen = !st.fullscreen; SDL_SetWindowFullscreen(win, st.fullscreen); }
                 else if (k == SDLK_P) paused = !paused;
@@ -404,7 +402,7 @@ int main(int argc, char** argv) {
             }
         }
         // input (active low)
-        const bool* ks = SDL_GetKeyboardState(nullptr);
+        const auto* ks = SDL_GetKeyboardState(nullptr);
         uint16_t in0 = 0xFFFF, in1 = 0xFFFF;
         auto hold = [&](uint16_t& r, int bit, bool on) { if (on && !menu) r &= (uint16_t)~(1u << bit); };
         hold(in0, 0, ks[SDL_SCANCODE_Z]);  hold(in0, 1, ks[SDL_SCANCODE_X]);
@@ -545,18 +543,19 @@ int main(int argc, char** argv) {
             SDL_RenderFillRect(ren, &full);
             SDL_SetRenderScale(ren, (float)k, (float)k);
             static const char* aspects[] = {"4:3 original", "Integer", "Stretch"};
-            char line[6][80];
+            char line[7][80];
             std::snprintf(line[0], 80, "Internal resolution  < %dx (%dx%d) >", st.render_scale, F3V_WIDTH * st.render_scale, F3V_HEIGHT * st.render_scale);
             std::snprintf(line[1], 80, "Aspect  < %s >", aspects[st.aspect]);
             std::snprintf(line[2], 80, "Filter  < %s >", st.linear ? "Bilinear" : "Nearest");
             std::snprintf(line[3], 80, "FPS overlay  < %s >", st.show_fps ? "On" : "Off");
             std::snprintf(line[4], 80, "Volume  < %d%% >", st.volume);
             std::snprintf(line[5], 80, "Save settings and close");
+            std::snprintf(line[6], 80, "Quit ReplicantGaiden");
             auto centered = [&](float y, const char* t) { SDL_RenderDebugText(ren, (lw - 8.0f * (float)std::strlen(t)) / 2, y, t); };
             char title[64]; std::snprintf(title, sizeof title, "ReplicantGaiden %s", RG_VERSION);
             SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
             centered(lh * 0.10f, title);
-            const float row = 20.0f, y0 = (lh - row * NITEMS) / 2;
+            const float row = 18.0f, y0 = (lh - row * NITEMS) / 2;
             for (int i = 0; i < NITEMS; i++) {
                 const float y = y0 + row * (float)i;
                 if (i == sel) {

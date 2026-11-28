@@ -69,6 +69,15 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      - name: Build SDL2 handheld variant (arm64)
+        if: matrix.name == 'linux-arm64'
+        run: |
+          # Handhelds (Knulli/muOS on Mali) only have a working libSDL2; link it dynamically (soname libSDL2-2.0.so.0).
+          sudo apt-get install -y --no-install-recommends libsdl2-dev
+          cmake -S . -B build-sdl2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG_SDL2=ON
+          cmake --build build-sdl2 --parallel --target replicantgaiden
+          readelf -d build-sdl2/replicantgaiden | grep NEEDED
+
       - name: Package
         id: pkg
         run: |
@@ -82,7 +91,8 @@ jobs:
           cp -r docs "dist/$NAME/docs"
           PM=""
           if [ "${{ matrix.name }}" = "linux-arm64" ]; then
-            tools/package_portmaster.sh build/replicantgaiden "$PWD/dist/pm"
+            cp build-sdl2/replicantgaiden "dist/$NAME/replicantgaiden-sdl2"
+            tools/package_portmaster.sh build-sdl2/replicantgaiden "$PWD/dist/pm"
             mv dist/pm/ReplicantGaiden-portmaster.zip "dist/ReplicantGaiden-${VER#v}-portmaster.zip"
             PM="dist/ReplicantGaiden-${VER#v}-portmaster.zip"
           fi

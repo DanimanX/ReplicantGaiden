@@ -1,6 +1,6 @@
 #!/bin/bash
 # PortMaster launcher for ReplicantGaiden (aarch64 handhelds: Mali/Panfrost/libmali, KMSDRM or Wayland/X11).
-# UNTESTED on real hardware: written from the PortMaster conventions, see docs/PORTS.md.
+# Needs the firmware's libSDL2 (the arm64 build is linked against SDL2 dynamically; SDL3 has no video driver on e.g. Knulli/H700).
 XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 if [ -d "/opt/system/Tools/PortMaster/" ]; then controlfolder="/opt/system/Tools/PortMaster"
 elif [ -d "/opt/tools/PortMaster/" ]; then controlfolder="/opt/tools/PortMaster"
@@ -18,7 +18,6 @@ export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 export RG_RENDERER="${RG_RENDERER:-opengles2,vulkan,software}"
 # Let SDL choose kmsdrm/wayland/x11 itself; export SDL_VIDEO_DRIVER=kmsdrm here only if a firmware needs it.
 chmod +x ./replicantgaiden
-$GPTOKEYB "replicantgaiden" -c ./replicantgaiden.gptk &
-./replicantgaiden --handheld "$GAMEDIR/dariusg.zip" 2>&1 | tee -a "$GAMEDIR/log.txt"
-$ESUDO kill -9 $(pidof gptokeyb) 2>/dev/null
+# Gamepads are read natively through SDL (no gptokeyb needed). Quit from the in-game menu (Select+Start -> Quit).
+./replicantgaiden --handheld "$GAMEDIR/dariusg.zip" >> "$GAMEDIR/log.txt" 2>&1
 pm_finish 2>/dev/null

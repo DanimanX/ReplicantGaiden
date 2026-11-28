@@ -10,5 +10,6 @@ cp "$here/ports/portmaster/ReplicantGaiden.sh" "$out/ReplicantGaiden/"
 cp "$here/ports/portmaster/replicantgaiden.gptk" "$bin" "$out/ReplicantGaiden/replicantgaiden/"
 cp "$here/THIRD_PARTY_LICENSES.md" "$here/README.md" "$out/ReplicantGaiden/replicantgaiden/"
 printf 'Put your own dariusg.zip (MAME romset) in this folder.\n' > "$out/ReplicantGaiden/replicantgaiden/PUT_dariusg.zip_HERE.txt"
-(cd "$out" && rm -f ReplicantGaiden-portmaster.zip && { command -v zip >/dev/null && zip -qr ReplicantGaiden-portmaster.zip ReplicantGaiden || cmake -E tar cf ReplicantGaiden-portmaster.zip --format=zip ReplicantGaiden; })
+# PortMaster zips have the launcher script and the game folder at the archive root (extracted into ports/).
+(cd "$out/ReplicantGaiden" && rm -f ../ReplicantGaiden-portmaster.zip && { command -v zip >/dev/null && zip -qr ../ReplicantGaiden-portmaster.zip . || cmake -E tar cf ../ReplicantGaiden-portmaster.zip --format=zip ReplicantGaiden.sh replicantgaiden; })
 echo "$out/ReplicantGaiden-portmaster.zip"
