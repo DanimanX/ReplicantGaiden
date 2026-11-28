@@ -1,0 +1,25 @@
+# Never commit ROMs or ROM-derived dumps
+roms/
+*.zip
+*.bin
+*.nv
+*.sta
+
+# Build output and fetched dependencies
+build*/
+dist/
+deps/
+out/
+.cache/
+compile_commands.json
+
+# Runtime files
+settings.ini
+log.txt
+*.log
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
