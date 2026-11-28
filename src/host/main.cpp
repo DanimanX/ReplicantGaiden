@@ -519,31 +519,65 @@ int main(int argc, char** argv) {
         }
         SDL_FRect dst{(w - dw) / 2, (h - dh) / 2, dw, dh};
         SDL_RenderTexture(ren, tex, nullptr, &dst);
+        int ow = 0, oh = 0; SDL_GetCurrentRenderOutputSize(ren, &ow, &oh);
+        // SDL's debug font is 8 px: scale every overlay with the real output size so text is readable at any resolution.
+        const float ts = (float)SDL_max(1, oh / 360);
         if (notice_frames > 0) {   // first ~8 s: reminder that the user must own the original game
             notice_frames--;
+            SDL_SetRenderScale(ren, ts, ts);
             SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
-            int ow = 0, oh = 0; SDL_GetCurrentRenderOutputSize(ren, &ow, &oh);
-            SDL_RenderDebugText(ren, 4, (float)oh - 12, "Requires your own original copy of the game (ROM not included)");
+            SDL_RenderDebugText(ren, 4, (float)oh / ts - 12, "Requires your own original copy of the game (ROM not included)");
+            SDL_SetRenderScale(ren, 1, 1);
         }
-        if (st.show_fps) { SDL_SetRenderDrawColor(ren, 255, 255, 0, 255); SDL_RenderDebugTextFormat(ren, 4, 4, "%.1f fps %s", fps, renderer_name ? renderer_name : ""); }
+        if (st.show_fps) {
+            SDL_SetRenderScale(ren, ts, ts);
+            SDL_SetRenderDrawColor(ren, 255, 255, 0, 255);
+            SDL_RenderDebugTextFormat(ren, 4, 4, "%.1f fps %s", fps, renderer_name ? renderer_name : "");
+            SDL_SetRenderScale(ren, 1, 1);
+        }
         if (menu) {
+            // Full-screen menu: opaque backdrop over the whole output, text scaled to fill the screen.
+            const int k = SDL_max(1, SDL_min(ow / 360, oh / 210));
+            const float lw = (float)ow / (float)k, lh = (float)oh / (float)k;     // logical size at scale k
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(ren, 0, 0, 0, 200);
-            SDL_FRect box{w / 2 - 190, h / 2 - 100, 380, 200};
-            SDL_RenderFillRect(ren, &box);
+            SDL_SetRenderDrawColor(ren, 6, 8, 20, 240);
+            SDL_FRect full{0, 0, (float)ow, (float)oh};
+            SDL_RenderFillRect(ren, &full);
+            SDL_SetRenderScale(ren, (float)k, (float)k);
             static const char* aspects[] = {"4:3 original", "Integer", "Stretch"};
-            char line[6][64];
-            std::snprintf(line[0], 64, "Internal resolution: %dx (%dx%d)", st.render_scale, F3V_WIDTH * st.render_scale, F3V_HEIGHT * st.render_scale);
-            std::snprintf(line[1], 64, "Aspect: %s", aspects[st.aspect]);
-            std::snprintf(line[2], 64, "Filter: %s", st.linear ? "Bilinear" : "Nearest");
-            std::snprintf(line[3], 64, "FPS overlay: %s", st.show_fps ? "On" : "Off");
-            std::snprintf(line[4], 64, "Volume: %d%%", st.volume);
-            std::snprintf(line[5], 64, "Save settings and close");
+            char line[6][80];
+            std::snprintf(line[0], 80, "Internal resolution  < %dx (%dx%d) >", st.render_scale, F3V_WIDTH * st.render_scale, F3V_HEIGHT * st.render_scale);
+            std::snprintf(line[1], 80, "Aspect  < %s >", aspects[st.aspect]);
+            std::snprintf(line[2], 80, "Filter  < %s >", st.linear ? "Bilinear" : "Nearest");
+            std::snprintf(line[3], 80, "FPS overlay  < %s >", st.show_fps ? "On" : "Off");
+            std::snprintf(line[4], 80, "Volume  < %d%% >", st.volume);
+            std::snprintf(line[5], 80, "Save settings and close");
+            auto centered = [&](float y, const char* t) { SDL_RenderDebugText(ren, (lw - 8.0f * (float)std::strlen(t)) / 2, y, t); };
+            char title[64]; std::snprintf(title, sizeof title, "ReplicantGaiden %s", RG_VERSION);
             SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
-            SDL_RenderDebugText(ren, w / 2 - 170, h / 2 - 86, "ReplicantGaiden " RG_VERSION "  -  Esc/Tab: close");
+            centered(lh * 0.10f, title);
+            const float row = 20.0f, y0 = (lh - row * NITEMS) / 2;
             for (int i = 0; i < NITEMS; i++) {
-                SDL_SetRenderDrawColor(ren, i == sel ? 255 : 170, i == sel ? 220 : 170, i == sel ? 60 : 170, 255);
-                SDL_RenderDebugTextFormat(ren, w / 2 - 170, h / 2 - 50 + i * 20, "%s %s", i == sel ? ">" : " ", line[i]);
+                const float y = y0 + row * (float)i;
+                if (i == sel) {
+                    SDL_SetRenderDrawColor(ren, 70, 58, 10, 255);
+                    SDL_FRect hl{lw * 0.12f, y - 6, lw * 0.76f, 18};
+                    SDL_RenderFillRect(ren, &hl);
+                }
+                SDL_SetRenderDrawColor(ren, i == sel ? 255 : 175, i == sel ? 220 : 175, i == sel ? 60 : 175, 255);
+                centered(y, line[i]);
+            }
+            SDL_SetRenderDrawColor(ren, 140, 150, 170, 255);
+            centered(lh - 36, "Pad: D-pad move/change   A select   B close");
+            centered(lh - 24, "Keys: arrows, Enter, Esc   Select+Start: menu");
+            SDL_SetRenderScale(ren, 1, 1);
+        }
+        if (const char* shot = std::getenv("RG_MENU_SHOT")) {   // dev aid: open the menu, save a BMP of the output, quit
+            static int shot_frames = 0;
+            if (++shot_frames == 90) menu = true;
+            if (shot_frames == 100) {
+                if (SDL_Surface* sf = SDL_RenderReadPixels(ren, nullptr)) { SDL_SaveBMP(sf, shot); SDL_DestroySurface(sf); }
+                running = false;
             }
         }
         Uint64 tq = SDL_GetTicksNS();

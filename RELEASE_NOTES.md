@@ -1,3 +1,8 @@
+## Unreleased
+
+**UI**
+- The menu is now full screen, with text scaled to the real output resolution (it was a fixed 380x200 box of 8 px text, tiny on large or high-DPI screens). Rows show their value with `< >`, and the help line lists pad and keyboard controls. The FPS overlay and the "original copy" notice scale too. Dev aid: `RG_MENU_SHOT=file.bmp` saves a capture of the menu and exits.
+
 ## ReplicantGaiden 0.0.4 — x3/x4 render speed fix
 
 **Fixes**
