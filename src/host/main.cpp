@@ -4,8 +4,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 extern "C" {
 #include "f3.h"
@@ -37,6 +40,71 @@ struct SpriteHistory {
 };
 static SpriteHistory SH;
 static int sprite_lag() { const char* e = getenv("RG_SPRLAG"); return e ? atoi(e) : 2; }  // Darius Gaiden: sprite_lag 2
+
+
+// Video runs on its own thread: the emulation thread hands over a copy of the video state (about 270 KB) after each
+// frame and goes on; the render thread (which itself fans out over several cores) fills a pixel buffer that the main
+// thread uploads when it is ready. A slow x3/x4 render therefore lowers the displayed fps, never the game speed or audio.
+struct VideoSnap {
+    uint8_t pal[0x8000], spr[0x10000], pf[0xC000], text[0x2000], chr[0x2000], line[0x10000], pivot[0x10000];
+    uint32_t vc[8];
+};
+class AsyncRender {
+public:
+    AsyncRender(const f3_machine_t& m) : m_(m), th_([this] { run(); }) {}
+    ~AsyncRender() { { std::lock_guard<std::mutex> l(mu_); quit_ = true; } cv_.notify_all(); th_.join(); }
+    // Non-blocking: returns false (frame not rendered) while the previous one is still being drawn.
+    bool submit(const uint8_t* lagged_sprites, int scale) {
+        std::lock_guard<std::mutex> l(mu_);
+        if (busy_) return false;
+        std::memcpy(snap_.pal, m_.pal, sizeof snap_.pal); std::memcpy(snap_.spr, lagged_sprites, sizeof snap_.spr);
+        std::memcpy(snap_.pf, m_.pf, sizeof snap_.pf); std::memcpy(snap_.text, m_.text, sizeof snap_.text);
+        std::memcpy(snap_.chr, m_.chr, sizeof snap_.chr); std::memcpy(snap_.line, m_.line, sizeof snap_.line);
+        std::memcpy(snap_.pivot, m_.pivot, sizeof snap_.pivot); std::memcpy(snap_.vc, m_.vc, sizeof snap_.vc);
+        scale_ = scale; busy_ = true; job_ = true;
+        cv_.notify_all();
+        return true;
+    }
+    // Takes the newest finished frame, if any.
+    bool poll(std::vector<uint32_t>& dst, int& scale) {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!done_) return false;
+        dst.swap(out_); scale = out_scale_; done_ = false;
+        return true;
+    }
+    double last_render_ms() { std::lock_guard<std::mutex> l(mu_); return last_ms_; }
+private:
+    void run() {
+        std::vector<uint32_t> back;
+        for (;;) {
+            int scale;
+            {
+                std::unique_lock<std::mutex> l(mu_);
+                cv_.wait(l, [this] { return job_ || quit_; });
+                if (quit_) return;
+                job_ = false; scale = scale_;
+            }
+            back.resize((size_t)F3V_WIDTH * F3V_HEIGHT * scale * scale);
+            f3v_inputs_t in = {};
+            in.tilemap = m_.rs.tilemap; in.tilemap_hi = m_.rs.tilemap_hi;
+            in.sprites = m_.rs.sprites; in.sprites_hi = m_.rs.sprites_hi;
+            in.pal = snap_.pal; in.spr = snap_.spr; in.pf = snap_.pf; in.text = snap_.text; in.chr = snap_.chr;
+            in.line = snap_.line; in.pivot = snap_.pivot; in.ctrl = snap_.vc;
+            Uint64 t0 = SDL_GetTicksNS();
+            f3v_render(&in, back.data(), scale);       // snap_ is not touched by submit() while busy_
+            double ms = (double)(SDL_GetTicksNS() - t0) / 1e6;
+            std::lock_guard<std::mutex> l(mu_);
+            out_.swap(back); out_scale_ = scale; done_ = true; busy_ = false; last_ms_ = ms;
+        }
+    }
+    const f3_machine_t& m_;
+    VideoSnap snap_{};
+    std::mutex mu_; std::condition_variable cv_;
+    bool job_ = false, busy_ = false, done_ = false, quit_ = false;
+    int scale_ = 1, out_scale_ = 1; double last_ms_ = 0;
+    std::vector<uint32_t> out_;
+    std::thread th_;                                   // declared last: starts after everything above is initialised
+};
 
 static std::string find_rom(const Settings& s, int argc, char** argv) {
     for (int i = 1; i < argc; i++)
@@ -123,6 +191,9 @@ int main(int argc, char** argv) {
         const char* wavpath = nullptr;
         for (int j = 1; j + 1 < argc; j++) if (std::strcmp(argv[j], "--wav") == 0) wavpath = argv[j + 1];
         std::vector<int16_t> wav; double aacc = 0;
+        const bool bench = std::getenv("RG_BENCH") != nullptr;   // time f3v_render every frame at this scale
+        std::vector<uint32_t> bimg; double bsum = 0, bmax = 0; int bn = 0;
+        if (bench) bimg.resize((size_t)F3V_WIDTH * F3V_HEIGHT * sc * sc);
         for (int f = 0; f < n; f++) {
             M.in0 = 0xFFFF; M.in1 = 0xFFFF; M.coin_pins = 0xFE;
             for (auto& pr : presses) {
@@ -141,6 +212,16 @@ int main(int argc, char** argv) {
             }
             f3_run_frame(&M);
             SH.push(M.spr);
+            if (bench && f >= 300) {
+                f3v_inputs_t bin = {};
+                bin.tilemap = M.rs.tilemap; bin.tilemap_hi = M.rs.tilemap_hi; bin.sprites = M.rs.sprites; bin.sprites_hi = M.rs.sprites_hi;
+                bin.pal = M.pal; bin.spr = SH.lagged(sprite_lag()); bin.pf = M.pf; bin.text = M.text; bin.chr = M.chr;
+                bin.line = M.line; bin.pivot = M.pivot; bin.ctrl = M.vc;
+                Uint64 t0 = SDL_GetTicksNS();
+                f3v_render(&bin, bimg.data(), sc);
+                double ms = (double)(SDL_GetTicksNS() - t0) / 1e6;
+                bsum += ms; bmax = std::max(bmax, ms); bn++;
+            }
             if (std::getenv("RG_AUDIO_PENDING") && f % 3600 == 3599) std::fprintf(stderr, "frame %d: sound ring pending %d, cycles/frame %.1f\n", f + 1, f3_audio_pending(&M), (double)M.cycles_total / (f + 1));
             if (wavpath) {
                 aacc += (double)(int)EN_OUTPUT_HZ / 58.94;
@@ -163,6 +244,7 @@ int main(int argc, char** argv) {
                 std::fclose(w);
             }
         }
+        if (bench && bn) std::fprintf(stderr, "render x%d: %d frames, avg %.2f ms, max %.2f ms\n", sc, bn, bsum / bn, bmax);
         std::vector<uint32_t> img((size_t)F3V_WIDTH * F3V_HEIGHT * sc * sc);
         f3v_inputs_t in = {};
         in.tilemap = M.rs.tilemap; in.tilemap_hi = M.rs.tilemap_hi;
@@ -231,6 +313,8 @@ int main(int argc, char** argv) {
     int tex_scale = 0;
     SDL_Texture* tex = nullptr;
     std::vector<uint32_t> pix;
+    AsyncRender* avideo = nullptr;
+    bool need_submit = true;
     bool menu = false; int sel = 0;
     bool running = true, paused = false;
     Uint64 last = SDL_GetTicksNS();
@@ -247,6 +331,11 @@ int main(int argc, char** argv) {
     if (const char* c = std::getenv("RG_AUDIO_CTRL")) as.ctrl = std::atoi(c) != 0;
     if (!as.ctrl) { as.cap_ms = 200; }                                     // previous behaviour: fixed ~200 ms cap, no rate control
     if (const char* c = std::getenv("RG_AUDIO_TARGET_MS")) as.target_ms = std::atof(c);
+    struct PhaseStats { double sum = 0, max = 0; unsigned long long n = 0;
+        void add(double ms) { sum += ms; max = std::max(max, ms); n++; }
+        void reset() { sum = 0; max = 0; n = 0; } } ph_emu, ph_render, ph_upload, ph_present;
+    unsigned long long presented = 0;
+    auto lap = [](Uint64& t) { Uint64 n = SDL_GetTicksNS(); double ms = (double)(n - t) / 1e6; t = n; return ms; };
     Uint64 stat_t = SDL_GetTicksNS(), t_start = stat_t;
     std::fprintf(stderr, "audio: driver %s, rate control %s, target %.0f ms, cap %.0f ms\n",
                  SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?", as.ctrl ? "on" : "off", as.target_ms, as.cap_ms);
@@ -346,6 +435,7 @@ int main(int argc, char** argv) {
         acc += (double)(now - last); last = now;
         if (acc > frame_ns * 5) acc = frame_ns * 5;
         bool ran = false;
+        Uint64 tp = SDL_GetTicksNS();
         while (acc >= frame_ns) {
             acc -= frame_ns;
             if (!paused && !menu) {
@@ -373,6 +463,7 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        if (ran) ph_emu.add(lap(tp));
         if (now - fps_t > 1000000000ull) { fps = fps_frames * 1e9 / (double)(now - fps_t); fps_frames = 0; fps_t = now; }
         if (now - stat_t >= 10000000000ull) {        // one line every 10 s into the log
             as.drops_total += as.drops; as.underruns_total += as.underruns;
@@ -380,6 +471,11 @@ int main(int argc, char** argv) {
                          (double)(now - t_start) / 1e9, fps, as.n ? as.min_ms : 0.0, as.n ? as.sum_ms / (double)as.n : 0.0, as.max_ms,
                          as.ratio, as.drops, as.underruns, as.drops_total, as.underruns_total);
             std::fprintf(stderr, " | sound ring %d", f3_audio_pending(&M));
+            std::fprintf(stderr, " | x%d shown %.1f/s ms avg/max emu %.1f/%.1f render %.1f/%.1f upload %.1f/%.1f present %.1f/%.1f",
+                         st.render_scale, (double)presented * 1e9 / (double)(now - stat_t + 1),
+                         ph_emu.n ? ph_emu.sum / (double)ph_emu.n : 0.0, ph_emu.max, ph_render.n ? ph_render.sum / (double)ph_render.n : 0.0, ph_render.max,
+                         ph_upload.n ? ph_upload.sum / (double)ph_upload.n : 0.0, ph_upload.max, ph_present.n ? ph_present.sum / (double)ph_present.n : 0.0, ph_present.max);
+            ph_emu.reset(); ph_render.reset(); ph_upload.reset(); ph_present.reset(); presented = 0;
 #ifdef RG_NATIVE
             { f3_native_stats_t ns; f3_native_stats(&ns); std::fprintf(stderr, " | native calls %llu bail %llu", ns.calls, ns.bailouts); }
 #endif
@@ -392,17 +488,21 @@ int main(int argc, char** argv) {
             tex_scale = st.render_scale;
             tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING,
                                     F3V_WIDTH * tex_scale, F3V_HEIGHT * tex_scale);
-            pix.assign((size_t)F3V_WIDTH * F3V_HEIGHT * tex_scale * tex_scale, 0);
-            ran = true;
+            { std::vector<uint32_t> blank((size_t)F3V_WIDTH * F3V_HEIGHT * tex_scale * tex_scale, 0); SDL_UpdateTexture(tex, nullptr, blank.data(), F3V_WIDTH * tex_scale * 4); }
+            need_submit = true;                   // redraw at the new scale even if emulation is paused (menu)
         }
-        if (ran) {
-            f3v_inputs_t in = {};
-            in.tilemap = M.rs.tilemap; in.tilemap_hi = M.rs.tilemap_hi;
-            in.sprites = M.rs.sprites; in.sprites_hi = M.rs.sprites_hi;
-            in.pal = M.pal; in.spr = SH.lagged(sprite_lag()); in.pf = M.pf; in.text = M.text; in.chr = M.chr;
-            in.line = M.line; in.pivot = M.pivot; in.ctrl = M.vc;
-            f3v_render(&in, pix.data(), tex_scale);
-            SDL_UpdateTexture(tex, nullptr, pix.data(), F3V_WIDTH * tex_scale * 4);
+        if (ran || need_submit) {
+            if (!avideo) avideo = new AsyncRender(M);
+            need_submit = !avideo->submit(SH.lagged(sprite_lag()), tex_scale);   // dropped (and retried) while the render thread is busy
+        }
+        {
+            int got_scale = 0;
+            if (avideo && avideo->poll(pix, got_scale)) {
+                Uint64 tu = SDL_GetTicksNS();
+                if (got_scale == tex_scale) SDL_UpdateTexture(tex, nullptr, pix.data(), F3V_WIDTH * tex_scale * 4);
+                ph_upload.add(lap(tu));
+                ph_render.add(avideo->last_render_ms());
+            }
         }
         SDL_SetTextureScaleMode(tex, st.linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
@@ -446,10 +546,17 @@ int main(int argc, char** argv) {
                 SDL_RenderDebugTextFormat(ren, w / 2 - 170, h / 2 - 50 + i * 20, "%s %s", i == sel ? ">" : " ", line[i]);
             }
         }
+        Uint64 tq = SDL_GetTicksNS();
         SDL_RenderPresent(ren);
+        ph_present.add(lap(tq)); presented++;
+        if (!handheld) {   // no vsync to block on: sleep until the next emulated frame is due instead of spinning a core
+            double rem = frame_ns - (acc + (double)(SDL_GetTicksNS() - now));
+            if (rem > 1.5e6) SDL_DelayNS((Uint64)(rem - 1.0e6));
+        }
         SDL_Delay(1);
     }
     f3_eeprom_save(&M, "eeprom.nv");
+    delete avideo;
     if (astream) SDL_DestroyAudioStream(astream);
     st.fullscreen = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
     st.save("settings.ini");

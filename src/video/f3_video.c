@@ -8,6 +8,14 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 enum { H_START = 46, V_START = 24, SCREEN_LINES = 256, LAYERS = 9 };
 enum { PF0, PF1, PF2, PF3, SP0, SP1, SP2, SP3, PIVOT };
@@ -563,6 +571,65 @@ static unsigned control_half(const f3v_inputs_t *in, unsigned index)
     return field(in->ctrl[index / 2], (index & 1) ? 0 : 16, 65535);
 }
 
+enum { MAX_BANDS = 16, TASKS_PER_THREAD = 4, MAX_TASKS = MAX_BANDS * TASKS_PER_THREAD };
+typedef struct {
+    const video_t *video;
+    const scanline_t *line0;
+    const f3v_inputs_t *in;
+    uint32_t *rgba;
+    atomic_int next;                 /* next task (band of lines) to take */
+    int ntasks, width;
+    bool flip;
+} bands_t;
+
+/* Worker: takes bands of lines until none are left. Each band replays the per-line state from line 0 without drawing,
+   then draws its own lines into this worker's scratch row. Hybrid CPUs (P+E cores) balance themselves this way. */
+static void *band_main(void *arg)
+{
+    bands_t *b = arg;
+    pixel_mix_t *pixels = malloc((size_t)b->width * sizeof(*pixels));
+    if (!pixels)
+        return NULL;
+    int visible = SCREEN_LINES - V_START;
+    for (;;) {
+        int task = atomic_fetch_add(&b->next, 1);
+        if (task >= b->ntasks)
+            break;
+        int y0 = V_START + visible * task / b->ntasks, y1 = V_START + visible * (task + 1) / b->ntasks;
+        scanline_t line = *b->line0;
+        for (int y = 0; y < y1; ++y) {
+            read_line(b->in->line, &line, b->flip ? 255 - y : y);
+            if (y >= y0)
+                draw_scanline(b->video, &line, pixels, b->rgba, y);
+            if (y != 0) {
+                for (unsigned i = 0; i < 4; ++i)
+                    line.pf[i].accum_y += line.pf[i].step_y;
+            }
+        }
+    }
+    free(pixels);
+    return NULL;
+}
+
+/* Threads used for one frame: RG_VIDEO_THREADS overrides; by default scale >= 2 uses up to 8 cores, 1x stays serial. */
+static int video_threads(int scale)
+{
+    static int override_n = -1, cores_n = 0;
+    if (override_n < 0) {
+        const char *e = getenv("RG_VIDEO_THREADS");
+        override_n = e ? atoi(e) : 0;
+#if defined(_WIN32)
+        SYSTEM_INFO si; GetSystemInfo(&si); int cores = (int)si.dwNumberOfProcessors;
+#else
+        int cores = (int)sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+        cores_n = cores > 8 ? 8 : (cores < 1 ? 1 : cores);
+    }
+    if (override_n > 0)
+        return override_n > MAX_BANDS ? MAX_BANDS : override_n;
+    return scale >= 2 ? cores_n : 1;
+}
+
 void f3v_render(const f3v_inputs_t *in, uint32_t *rgba, int scale)
 {
     if (scale < 1 || scale > INT32_MAX / (F3V_WIDTH + 16))
@@ -573,12 +640,8 @@ void f3v_render(const f3v_inputs_t *in, uint32_t *rgba, int scale)
         return;
 
     uint16_t *sprites = calloc((size_t)width * height, sizeof(*sprites));
-    pixel_mix_t *pixels = malloc((size_t)width * sizeof(*pixels));
-    if (!sprites || !pixels) {
-        free(sprites);
-        free(pixels);
+    if (!sprites)
         return;
-    }
 
     sprite_list_t list = {0};
     read_sprites(in->spr, &list, scale);
@@ -605,23 +668,31 @@ void f3v_render(const f3v_inputs_t *in, uint32_t *rgba, int scale)
             video.text_rows[row] |= tiles[x * 2 + 1] != 0;
     }
 
-    scanline_t line = {.mosaic_width = 16};
+    scanline_t line0 = {.mosaic_width = 16};
     for (unsigned i = 0; i < 4; ++i) {
         unsigned raw_x = control_half(in, i) + (40 - i * 4) * 64;
         /* The extra flipped X offset wraps by exactly 1024 pixels. */
-        line.pf[i].scroll_x = ((signed_word(raw_x, 32768) * 4) ^ 252) - H_START * 256;
-        line.pf[i].accum_y = signed_word(control_half(in, i + 4) + 128, 32768) * 2;
-        line.pf[i].step_x = 128;
+        line0.pf[i].scroll_x = ((signed_word(raw_x, 32768) * 4) ^ 252) - H_START * 256;
+        line0.pf[i].accum_y = signed_word(control_half(in, i + 4) + 128, 32768) * 2;
+        line0.pf[i].step_x = 128;
     }
-    for (int y = 0; y < SCREEN_LINES; ++y) {
-        read_line(in->line, &line, list.flip ? 255 - y : y);
-        if (y >= V_START)
-            draw_scanline(&video, &line, pixels, rgba, y);
-        if (y != 0) {
-            for (unsigned i = 0; i < 4; ++i)
-                line.pf[i].accum_y += line.pf[i].step_y;
-        }
-    }
-    free(pixels);
+
+    /* Scanlines only depend on each other through the per-line state in scanline_t, which is cheap to advance, so
+       the visible lines are split into bands: every band replays the state from line 0 without drawing, then draws its
+       own lines with its own scratch row. Output is bit-identical to rendering the lines in order. */
+    int nthreads = video_threads(scale);
+    bands_t bands = {.video = &video, .line0 = &line0, .in = in, .rgba = rgba, .ntasks = nthreads == 1 ? 1 : nthreads * TASKS_PER_THREAD,
+                     .width = width, .flip = list.flip};
+    if (bands.ntasks > MAX_TASKS)
+        bands.ntasks = MAX_TASKS;
+    atomic_init(&bands.next, 0);
+    pthread_t tid[MAX_BANDS];
+    bool started[MAX_BANDS] = {false};
+    for (int t = 1; t < nthreads; ++t)
+        started[t] = pthread_create(&tid[t], NULL, band_main, &bands) == 0;
+    band_main(&bands);                           /* the calling thread works too; it also finishes any band a failed thread left */
+    for (int t = 1; t < nthreads; ++t)
+        if (started[t])
+            pthread_join(tid[t], NULL);
     free(sprites);
 }

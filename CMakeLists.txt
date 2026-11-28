@@ -44,6 +44,8 @@ target_include_directories(miniz PUBLIC third_party/miniz)
 target_compile_options(miniz PRIVATE -w)
 
 add_library(f3video STATIC src/video/f3_video.c)
+find_package(Threads REQUIRED)
+target_link_libraries(f3video PUBLIC Threads::Threads)
 target_include_directories(f3video PUBLIC src/video)
 target_compile_options(f3video PRIVATE -Wall -Wextra)
 
