@@ -6,11 +6,15 @@
 
 **ReplicantGaiden** is a native PC / handheld recompilation of **Darius Gaiden** (Taito F3, 1994), built on the C decompilation produced by [Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp) and the host/menu/porting layer of [ProjectDural](https://github.com/DanimanX/ProjectDural).
 
-> **Status: 0.0.1 (first playable preview).** The interpreter-only build boots *Darius Gaiden* from power-on, runs the attract mode with music and sound effects, and takes coins and credits. See [`docs/PLAN.md`](docs/PLAN.md) for the roadmap and [Limitations](#limitations).
+> **You must own an original copy of the game.** ReplicantGaiden does not include *Darius Gaiden*: supply your own `dariusg.zip` (from your own board or a legally obtained dump). The recompiled routines are derived from that game's program; do not redistribute them or the ROM. The program shows this notice at start-up.
 
-## What works in 0.0.1
+> **Status: 0.0.2.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
 
-- **Main CPU:** Musashi 68EC020 interpreter running the original program ROM, with the F3 memory map, IRQ2/IRQ3 timing, 93C46 EEPROM (MAME-compatible `eeprom.nv`) and the watchdog reset the game relies on at first boot.
+## What works in 0.0.2
+
+- **Recompiled game code:** 2583 routines (2415 of the 2606 decompiled function addresses) are hooked; those that matched the interpreter in differential testing run as native C (~80 % of emulated CPU cycles, ~44 % excluding the idle loop). Anything else, and any call that hits an undecompiled path, rolls back its RAM writes and runs in the interpreter. `--interpreter` runs everything interpreted; `--native-verify` diffs every call against it.
+
+- **Main CPU (fallback):** Musashi 68EC020 interpreter running the original program ROM, with the F3 memory map, IRQ2/IRQ3 timing, 93C46 EEPROM (MAME-compatible `eeprom.nv`) and the watchdog reset the game relies on at first boot.
 - **Video:** C port of MAME's Taito F3 renderer (four playfields, text, pivot, sprites, line RAM effects, alpha blending, MAME's two-frame sprite lag).
 - **Sound:** Taito EN board — 68000 sound CPU, ES5505, ES5510 reverb, MB87078 — ported from MAME, 48 kHz output.
 - **Internal resolution:** render at 1x–4x the native 320x232 (geometry is re-rasterised, not just upscaled), plus 4:3 / integer / stretch aspect and nearest / bilinear filtering.
@@ -51,7 +55,7 @@ ctest --test-dir build
 
 SDL3 is used from the system if present, otherwise downloaded and linked statically (`-DRG_FETCH_SDL=OFF` to forbid that). Dependencies for static SDL3 on Linux: the usual X11/Wayland/ALSA/Pulse development packages (see `.github/workflows/build.yml`).
 
-The decompilation submodule (`external/Taitof3Decomp`) is **not** needed to build or run; the planned native-code path lives behind `-DRG_NATIVE=ON` and is not implemented yet.
+The build needs the `external/Taitof3Decomp` submodule (fetched automatically by CMake; `git clone --recursive` also works) and Python 3 for the table generator. `-DRG_NATIVE=OFF` builds an interpreter-only fallback without it.
 
 ## Verification
 
@@ -59,7 +63,7 @@ The decompilation submodule (`external/Taitof3Decomp`) is **not** needed to buil
 
 ## Limitations
 
-- Interpreter only: the native C from Taitof3Decomp, the journalled rollback and `--verify` mode are not implemented.
+- Native coverage is partial: only routines verified clean on the recorded runs are native (`src/native/native_profile.tsv`); 21 routines that write hardware ports the decomp does not model (watchdog, EEPROM pins, video control) and 7 with real differences stay interpreted. No "original slowdown" option yet.
 - The menu is a minimal built-in one (no RmlUi yet); no key rebinding, save states, CRT/xBRZ filters, or HD tile packs.
 - Only *Darius Gaiden* (`dariusg`) is supported; other F3 games are untested.
 - Release binaries are built for Linux x86_64/arm64, Windows x64 and macOS (universal). PortMaster / handheld packages and Windows arm64 are planned, not shipped.
@@ -75,11 +79,11 @@ No ROMs are included. You must supply your own legally dumped MAME `dariusg.zip`
 
 [MIT](LICENSE) for ReplicantGaiden's own code. Third-party components keep their own licences (MAME: BSD-3-Clause, Musashi: MIT, RmlUi: MIT, SDL: zlib).
 
-## Optional native-code variant (local only)
+## Recompilation tooling
 
-Released binaries are interpreter-only. If you have your own checkout of Taitof3Decomp and a Darius Gaiden ROM you can
-build a variant that runs the decompiled C routines natively, cross-checked against the interpreter:
+    replicantgaiden --native-verify --native-profile-out p.tsv --headless 6000 out.ppm $(python3 tools/gen_inputs.py 1 6000)
+    python3 tools/merge_profiles.py src/native/native_profile.tsv p*.tsv     # clean / dirty per routine + cycle cost
+    tools/build_native.sh --decomp /path/to/Taitof3Decomp --rom /path/to/dariusg.zip   # build + regenerate the profile locally
 
-    tools/build_native.sh --decomp /path/to/Taitof3Decomp --rom /path/to/dariusg.zip
-
-Everything ROM-derived is generated on your machine and stays there. See `docs/NATIVE_TABLE.md`.
+Switches: `--interpreter`, `--native-verify`, `--native-profile FILE`, `--native-report`, `--native-only A,B`, `--native-skip A,B`.
+See `docs/NATIVE_TABLE.md`. Handhelds (Mali/Vulkan/PortMaster): `docs/PORTS.md`.

@@ -26,4 +26,4 @@ Thumbs.db
 
 # MAME reference dumps (ROM-derived)
 ref/
-native_profile*.tsv
+build-native/native_profile.tsv

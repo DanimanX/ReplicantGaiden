@@ -50,6 +50,11 @@ static std::string find_rom(const Settings& s, int argc, char** argv) {
 
 struct MenuItem { const char* name; };
 
+static const char* const kNotice =
+    "ReplicantGaiden recompiles the game code of Darius Gaiden. It does NOT include the game: you must own an original\n"
+    "copy (the dariusg.zip ROM set from your own arcade board or a legally obtained dump) and supply it yourself.\n"
+    "The recompiled routines are derived from that game's program; do not redistribute them or the ROM.\n";
+
 int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) if (!std::strcmp(argv[i], "--list-renderers")) {
         if (!SDL_Init(SDL_INIT_VIDEO)) { std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError()); return 1; }
@@ -60,10 +65,12 @@ int main(int argc, char** argv) {
     }
     Settings st;
     st.load("settings.ini");
+    std::fprintf(stderr, "%s", kNotice);
     std::string rom = find_rom(st, argc, argv);
     if (rom.empty()) {
         std::fprintf(stderr, "ReplicantGaiden: ROM not found. Put your dariusg.zip next to the executable, "
-                             "in roms/, or pass it as an argument (or rom= in settings.ini).\n");
+                             "in roms/, or pass it as an argument (or rom= in settings.ini).\n"
+                             "You need your own original copy of the game; it is not provided.\n");
         return 1;
     }
     char err[256];
@@ -76,10 +83,12 @@ int main(int argc, char** argv) {
     bool native_report = false;
     const char* profile_in = nullptr; const char* profile_out = nullptr;
     {
-        bool nat = false, ver = false;
+        // Recompiled code is the default. --interpreter runs the whole game in the 68k interpreter (reference).
+        bool nat = true, ver = false;
         std::vector<uint32_t> only, skip;
         for (int i = 1; i < argc; i++) {
-            if (!std::strcmp(argv[i], "--native")) nat = true;
+            if (!std::strcmp(argv[i], "--interpreter")) nat = false;
+            else if (!std::strcmp(argv[i], "--native")) nat = true;
             else if (!std::strcmp(argv[i], "--native-verify")) { nat = true; ver = true; }
             else if (!std::strcmp(argv[i], "--native-report")) native_report = true;
             else if (!std::strcmp(argv[i], "--native-profile") && i + 1 < argc) profile_in = argv[++i];
@@ -90,9 +99,11 @@ int main(int argc, char** argv) {
         if (nat) {
             f3_native_set_filter(only.data(), (unsigned)only.size(), skip.data(), (unsigned)skip.size());
             f3_native_enable(&M, ver);
-            if (profile_in && f3_native_profile_load(profile_in)) std::fprintf(stderr, "cannot read profile %s\n", profile_in);
-            std::fprintf(stderr, "native code enabled%s\n", ver ? " (verify)" : "");
-        }
+            if (ver) { /* verification measures every routine: no profile */ }
+            else if (profile_in) { if (f3_native_profile_load(profile_in)) std::fprintf(stderr, "cannot read profile %s\n", profile_in); }
+            else f3_native_profile_load_string(rg_native_profile_text);
+            std::fprintf(stderr, "recompiled game code enabled%s\n", ver ? " (verify)" : "");
+        } else std::fprintf(stderr, "interpreter mode (reference)\n");
     }
 #endif
 
@@ -225,6 +236,7 @@ int main(int argc, char** argv) {
     const double frame_ns = 1e9 / 58.94;
     double fps = 0; int fps_frames = 0; Uint64 fps_t = last;
     const int NITEMS = 6;
+    int notice_frames = 480;
 
     while (running) {
         SDL_Event e;
@@ -338,6 +350,12 @@ int main(int argc, char** argv) {
         }
         SDL_FRect dst{(w - dw) / 2, (h - dh) / 2, dw, dh};
         SDL_RenderTexture(ren, tex, nullptr, &dst);
+        if (notice_frames > 0) {   // first ~8 s: reminder that the user must own the original game
+            notice_frames--;
+            SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
+            int ow = 0, oh = 0; SDL_GetCurrentRenderOutputSize(ren, &ow, &oh);
+            SDL_RenderDebugText(ren, 4, (float)oh - 12, "Requires your own original copy of the game (ROM not included)");
+        }
         if (st.show_fps) { SDL_SetRenderDrawColor(ren, 255, 255, 0, 255); SDL_RenderDebugTextFormat(ren, 4, 4, "%.1f fps %s", fps, renderer_name ? renderer_name : ""); }
         if (menu) {
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);

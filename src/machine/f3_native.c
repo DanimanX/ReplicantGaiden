@@ -305,24 +305,41 @@ int f3_native_profile_save(const char *path) {
     return 0;
 }
 
-int f3_native_profile_load(const char *path) {
-    FILE *f = fopen(path, "r");
-    if (!f) return -1;
-    char line[512];
-    unsigned nlines = 0;
-    uint8_t *listed = (uint8_t *)calloc(rg_native_count + 1, 1);
-    while (fgets(line, sizeof line, f)) {
-        unsigned addr; char status[16]; unsigned long long cyc;
-        if (line[0] == '#' || sscanf(line, "%x\t%15s\t%llu", &addr, status, &cyc) != 3) continue;
-        for (unsigned i = 0; i < rg_native_count; i++) if (rg_native_table[i].addr == addr) {
-            listed[i] = 1; nlines++;
-            if (!strcmp(status, "dirty")) est[i].dirty = 1;
-            else est[i].avg_cycles = (int)cyc;
-        }
+static void profile_apply_line(const char *line, uint8_t *listed, unsigned *nlines) {
+    unsigned addr; char status[16]; unsigned long long cyc;
+    if (line[0] == '#' || sscanf(line, "%x\t%15s\t%llu", &addr, status, &cyc) != 3) return;
+    for (unsigned i = 0; i < rg_native_count; i++) if (rg_native_table[i].addr == addr) {
+        listed[i] = 1; (*nlines)++;
+        if (!strcmp(status, "dirty")) est[i].dirty = 1;
+        else est[i].avg_cycles = (int)cyc;
     }
-    fclose(f);
+}
+static void profile_finish(uint8_t *listed, unsigned nlines) {
     /* a profile means "only what was verified clean": everything else stays in the interpreter */
     if (nlines) for (unsigned i = 0; i < rg_native_count; i++) if (!listed[i]) est[i].dirty = 1;
     free(listed);
+}
+
+int f3_native_profile_load(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    char line[512]; unsigned nlines = 0;
+    uint8_t *listed = (uint8_t *)calloc(rg_native_count + 1, 1);
+    while (fgets(line, sizeof line, f)) profile_apply_line(line, listed, &nlines);
+    fclose(f);
+    profile_finish(listed, nlines);
     return 0;
+}
+
+int f3_native_profile_load_string(const char *text) {
+    char line[512]; unsigned nlines = 0;
+    uint8_t *listed = (uint8_t *)calloc(rg_native_count + 1, 1);
+    while (*text) {
+        size_t n = strcspn(text, "\n"); if (n >= sizeof line) n = sizeof line - 1;
+        memcpy(line, text, n); line[n] = 0;
+        profile_apply_line(line, listed, &nlines);
+        text += strcspn(text, "\n"); if (*text) text++;
+    }
+    profile_finish(listed, nlines);
+    return (int)nlines;
 }

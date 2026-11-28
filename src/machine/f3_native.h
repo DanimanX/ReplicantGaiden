@@ -22,6 +22,8 @@ void f3_native_stats(f3_native_stats_t *out);
    loaded for normal runs so that dirty entries are not hooked and native calls charge their cycle cost. */
 int  f3_native_profile_save(const char *path);
 int  f3_native_profile_load(const char *path);
+int  f3_native_profile_load_string(const char *text);   /* returns entries read */
+extern const char rg_native_profile_text[];            /* profile embedded at build time */
 void f3_native_report(void *file);   /* FILE*, prints per-entry stats */
 #ifdef __cplusplus
 }

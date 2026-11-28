@@ -27,6 +27,8 @@ jobs:
         shell: ${{ matrix.os == 'windows-latest' && 'msys2 {0}' || 'bash' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Set up MSYS2 (MinGW-w64)
         if: matrix.os == 'windows-latest'
@@ -38,6 +40,8 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-python
+            git
             zip
 
       - name: Install Linux build dependencies
@@ -76,6 +80,13 @@ jobs:
           cp "$EXE" "dist/$NAME/"
           cp README.md LICENSE THIRD_PARTY_LICENSES.md "dist/$NAME/"
           cp -r docs "dist/$NAME/docs"
+          PM=""
+          if [ "${{ matrix.name }}" = "linux-arm64" ]; then
+            tools/package_portmaster.sh build/replicantgaiden "$PWD/dist/pm"
+            mv dist/pm/ReplicantGaiden-portmaster.zip "dist/ReplicantGaiden-${VER#v}-portmaster.zip"
+            PM="dist/ReplicantGaiden-${VER#v}-portmaster.zip"
+          fi
+          echo "pm=$PM" >> "$GITHUB_OUTPUT"
           cd dist
           if [ "${{ matrix.pkg }}" = "zip" ]; then
             if command -v zip >/dev/null; then zip -qr "$NAME.zip" "$NAME"; else cmake -E tar cf "$NAME.zip" --format=zip "$NAME"; fi
@@ -88,7 +99,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: ${{ steps.pkg.outputs.file }}
+          path: |
+            ${{ steps.pkg.outputs.file }}
+            ${{ steps.pkg.outputs.pm }}
           if-no-files-found: error
 
   release:

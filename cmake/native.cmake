@@ -1,10 +1,19 @@
 # Included by the RG_NATIVE branch. The host supplies the f3mem shim.
+# (RG_NATIVE=OFF builds the interpreter-only fallback without Taitof3Decomp.)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 get_filename_component(_rg_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 # Taitof3Decomp is a separate repository and is not part of this project's source: point RG_DECOMP_DIR at your own
 # checkout (default: the optional submodule external/Taitof3Decomp). Nothing ROM-derived is stored here or shipped.
 set(RG_DECOMP_DIR "${_rg_root}/external/Taitof3Decomp" CACHE PATH "Taitof3Decomp checkout used by RG_NATIVE")
+if(NOT EXISTS "${RG_DECOMP_DIR}/Makefile" AND EXISTS "${_rg_root}/.gitmodules")
+  find_package(Git QUIET)
+  if(GIT_FOUND)
+    message(STATUS "Fetching the Taitof3Decomp submodule")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" submodule update --init --depth 1 external/Taitof3Decomp
+                    WORKING_DIRECTORY "${_rg_root}")
+  endif()
+endif()
 if(NOT EXISTS "${RG_DECOMP_DIR}/Makefile" OR NOT EXISTS "${RG_DECOMP_DIR}/work/functions.tsv")
   message(FATAL_ERROR "RG_NATIVE=ON needs a Taitof3Decomp checkout: set -DRG_DECOMP_DIR=<path> "
                       "(or run tools/build_native.sh). Not found: ${RG_DECOMP_DIR}")
