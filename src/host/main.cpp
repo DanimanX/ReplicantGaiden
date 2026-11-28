@@ -365,6 +365,32 @@ int main(int argc, char** argv) {
         return -1;
     };
 
+    if (std::getenv("RG_PRESENT_BENCH")) {   // dev aid: how long does present() take on this GPU/driver stack, per configuration?
+        SDL_Texture* bt = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, F3V_WIDTH, F3V_HEIGHT);
+        std::vector<uint32_t> bp((size_t)F3V_WIDTH * F3V_HEIGHT, 0xFF8040FFu);
+        for (int cfg = 0; cfg < 8; cfg++) {
+            const bool vs = cfg & 1, up = cfg & 2, clr = !(cfg & 4);
+            SDL_SetRenderVSync(ren, vs ? 1 : 0);
+            double sum = 0, mx = 0; int slow = 0; const int N = 240;
+            Uint64 t0 = SDL_GetTicksNS();
+            for (int i = 0; i < N; i++) {
+                SDL_Event be; while (SDL_PollEvent(&be)) {}
+                if (up) { bp[(size_t)(i * 7) % bp.size()] ^= 0xFFFFFF00u; SDL_UpdateTexture(bt, nullptr, bp.data(), F3V_WIDTH * 4); }
+                if (clr) { SDL_SetRenderDrawColor(ren, 0, 0, 0, 255); SDL_RenderClear(ren); }
+                SDL_FRect d{0, 0, 720, 480};
+                SDL_RenderTexture(ren, bt, nullptr, &d);
+                Uint64 tp0 = SDL_GetTicksNS();
+                SDL_RenderPresent(ren);
+                double ms = (double)(SDL_GetTicksNS() - tp0) / 1e6;
+                sum += ms; mx = std::max(mx, ms); if (ms > 25.0) slow++;
+            }
+            double tot = (double)(SDL_GetTicksNS() - t0) / 1e6;
+            std::fprintf(stderr, "present bench: vsync %d upload %d clear %d -> %.1f fps, present avg %.1f ms max %.1f, >25ms: %d/%d\n",
+                         vs, up, clr, N * 1000.0 / tot, sum / N, mx, slow, N);
+        }
+        SDL_DestroyTexture(bt);
+        return 0;
+    }
     // Emulation runs on its own thread, paced by the wall clock (58.94 Hz), so a vsync-blocked present() on the main thread
     // can never stall it. The main thread owns SDL events/input/presentation; they meet through the atomics below, the
     // audio device (thread-safe) and AsyncRender (mutex). `M` and the sprite history belong to the emulation thread.
