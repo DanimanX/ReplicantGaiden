@@ -411,7 +411,8 @@ int main(int argc, char** argv) {
             }
             if (ran || pending || resubmit_a.exchange(false))
                 pending = !avideo->submit(SH.lagged(sprite_lag()), scale_a.load());   // dropped (and retried) while the render thread is busy
-            const double rem = frame_ns - acc;
+            // Time left until the next frame is due: what is still in `acc` minus the time this iteration already spent.
+            const double rem = frame_ns - acc - (double)(SDL_GetTicksNS() - now);
             SDL_DelayNS(rem > 2.0e6 ? (Uint64)(rem - 1.0e6) : (Uint64)2.0e5);
         }
     });
