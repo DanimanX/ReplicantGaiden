@@ -194,6 +194,8 @@ int main(int argc, char** argv) {
         const bool bench = std::getenv("RG_BENCH") != nullptr;   // time f3v_render every frame at this scale
         std::vector<uint32_t> bimg; double bsum = 0, bmax = 0; int bn = 0;
         if (bench) bimg.resize((size_t)F3V_WIDTH * F3V_HEIGHT * sc * sc);
+        rg_prof_on = std::getenv("RG_PROF") != nullptr;
+        const unsigned long long prof_t0 = rg_prof_now();
         for (int f = 0; f < n; f++) {
             M.in0 = 0xFFFF; M.in1 = 0xFFFF; M.coin_pins = 0xFE;
             for (auto& pr : presses) {
@@ -243,6 +245,13 @@ int main(int argc, char** argv) {
                 std::fwrite("data", 1, 4, w); std::fwrite(&dlen, 4, 1, w); std::fwrite(wav.data(), 2, wav.size(), w);
                 std::fclose(w);
             }
+        }
+        if (rg_prof_on) {
+            const double fr = (double)n;
+            std::fprintf(stderr, "prof per frame (ms): main CPU %.2f | en_run %.2f (sound CPU %.2f, sync_audio %.2f = ES5505 %.2f + ES5510 %.2f) | total frame loop %.2f\n",
+                         (double)rg_prof_ns[0] / 1e6 / fr, (double)rg_prof_ns[1] / 1e6 / fr, (double)rg_prof_ns[2] / 1e6 / fr,
+                         (double)rg_prof_ns[3] / 1e6 / fr, (double)rg_prof_ns[4] / 1e6 / fr, (double)rg_prof_ns[5] / 1e6 / fr,
+                         (double)(rg_prof_now() - prof_t0) / 1e6 / fr);
         }
         if (bench && bn) std::fprintf(stderr, "render x%d: %d frames, avg %.2f ms, max %.2f ms\n", sc, bn, bsum / bn, bmax);
         std::vector<uint32_t> img((size_t)F3V_WIDTH * F3V_HEIGHT * sc * sc);

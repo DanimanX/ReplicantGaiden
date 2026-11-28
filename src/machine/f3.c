@@ -217,7 +217,9 @@ static int run_cycles(f3_machine_t *m, int cycles) {
     while (cycles > 0) {
         if (m->break_hit) return 0;
         int n = m->break_pc ? 1 : (cycles < SLICE ? cycles : SLICE);
+        unsigned long long pt = rg_prof_on ? rg_prof_now() : 0;
         int done = m68k_execute(n);
+        if (rg_prof_on) rg_prof_ns[0] += rg_prof_now() - pt;
         if (done <= 0 && !m->native_charged) done = n;
         done += (int)m->native_charged; m->native_charged = 0;      /* native calls spend emulated time too */
         if (m->break_pc && m68k_get_reg(NULL, M68K_REG_PC) == m->break_pc) { m->break_hit = 1; return 0; }
@@ -228,7 +230,11 @@ static int run_cycles(f3_machine_t *m, int cycles) {
         long long sc = (long long)done * EN_CPU_HZ + m->sound_cycle_carry;
         int scyc = (int)(sc / RG_TIME_HZ);
         m->sound_cycle_carry = (int)(sc % RG_TIME_HZ);
-        if (scyc > 0 && m->en) en_run(m->en, scyc);
+        if (scyc > 0 && m->en) {
+            unsigned long long et = rg_prof_on ? rg_prof_now() : 0;
+            en_run(m->en, scyc);
+            if (rg_prof_on) rg_prof_ns[1] += rg_prof_now() - et;
+        }
     }
     return -cycles;
 }

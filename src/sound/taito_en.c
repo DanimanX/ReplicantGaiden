@@ -3,6 +3,7 @@
 // Copyright Christian Brunschen (MAME ESQ pump), hap and AJR (MAME MB8421).
 // Copyright Mariusz Wojcieszek, R. Belmont, Joseph Zatarski (MAME MC68681).
 // Copyright Fabio Priuli, Philip Bennett, hap (MAME MB87078).
+#include <time.h>
 #include "taito_en.h"
 #include "es5505.h"
 #include "es5510.h"
@@ -62,11 +63,22 @@ static int16_t pcm16(double sample)
     return (int16_t)sample;
 }
 
+int rg_prof_on = 0;
+unsigned long long rg_prof_ns[8];
+unsigned long long rg_prof_now(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long long)ts.tv_sec * 1000000000ull + (unsigned long long)ts.tv_nsec;
+}
+
 static void mix_native(taito_en_t *en, double stereo[2])
 {
     int32_t samples[8];
     double input[8];
+    unsigned long long p0 = rg_prof_on ? rg_prof_now() : 0;
     es5505_sample(&en->otis, samples);
+    unsigned long long p1 = rg_prof_on ? rg_prof_now() : 0;
     for (unsigned i = 0; i < 8; i++) {
         int32_t sample = samples[i];
         if (sample > 524287) sample = 524287;
@@ -76,6 +88,7 @@ static void mix_native(taito_en_t *en, double stereo[2])
             en->esp.serial[i - 2] = pcm16(input[i]);
     }
     es5510_run_frame(&en->esp);
+    if (rg_prof_on) { rg_prof_ns[4] += p1 - p0; rg_prof_ns[5] += rg_prof_now() - p1; }
     for (unsigned i = 0; i < 2; i++)
         stereo[i] = (input[i] + en->esp.serial[6 + i]) * (0.5 * en->gain[i]);
 }
@@ -523,14 +536,24 @@ int en_run(taito_en_t *en, int cycles)
             int slice = remaining < MAX_CPU_SLICE ? (int)remaining : MAX_CPU_SLICE;
             if (en->duart.running && en->duart.deadline < en->cpu_time + slice)
                 slice = (int)ceil(en->duart.deadline - en->cpu_time);
-            en->cpu_time += m68k_execute(slice);
+            if (rg_prof_on) {
+                unsigned long long t0 = rg_prof_now();
+                en->cpu_time += m68k_execute(slice);
+                rg_prof_ns[2] += rg_prof_now() - t0;
+            } else {
+                en->cpu_time += m68k_execute(slice);
+            }
         }
         m68k_get_context(en->cpu_context);
         active_board = NULL;
         m68k_set_context(en->caller_context);
     }
     sync_duart(en, end);
-    sync_audio(en, end);
+    {
+        unsigned long long t0 = rg_prof_on ? rg_prof_now() : 0;
+        sync_audio(en, end);
+        if (rg_prof_on) rg_prof_ns[3] += rg_prof_now() - t0;
+    }
     en->time = end;
     return cycles;
 }
