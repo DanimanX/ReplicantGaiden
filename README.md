@@ -61,6 +61,38 @@ The build needs the `external/Taitof3Decomp` submodule (fetched automatically by
 
 `tools/mame/dump_video.lua` dumps video RAM and a screenshot from MAME at chosen frames. Starting the emulator with the EEPROM that MAME produced, frame N-1 of our headless run equals MAME frame N exactly (RGB-identical for 1100 and 1500 as well as 300 and 700). `tools/video_test.c` and `tools/video_cmp.py` re-render and compare MAME's dumps; `tools/sound_test.c` replays MAME's DPRAM traffic through the sound board. Reference data is ROM-derived and never committed (`ref/` is git-ignored).
 
+## Tested devices
+
+The arcade runs at `58.94 FPS` (100 % speed). Numbers below were measured with the `[..s] fps ...` lines the game writes to `log.txt` every 10 s (emulation fps, frames actually shown per second, per-phase milliseconds, audio queue). "Emulation" is the game speed; "shown" is how many new frames reach the screen.
+
+### Real hardware (game running in a window / session)
+
+| Device | CPU | GPU | Video driver / renderer | OS / session | Tested performance |
+|---|---|---|---|---|---|
+| **x86-64 PC (model not recorded), Steam Gaming Mode** | Intel Core Ultra 5 135H (4P+8E+2LP, 18 threads, `powersave` governor) | Intel Arc Graphics (Meteor Lake, Mesa, Xe KMD) | SDL `x11` (Xwayland inside gamescope) + `opengles2`; PipeWire audio | **CachyOS**, gamescope session, added as a non-Steam game | **x1: 59.0 fps, full speed.** **x4: 58.9 fps emulation, 58.9 frames/s shown** (render 13-15 ms avg on 8 threads, up to ~24 ms). Audio queue steady at ~80 ms, 0 drops / 0 underruns. |
+
+Before 0.0.4 the same machine at x4 fell to ~48 fps emulation with the audio queue draining to 0 (single-threaded renderer inside the emulation loop). Before 0.0.3 the sound drifted out of sync after about a minute (sound ring overflow); both are fixed.
+
+### Headless / development only (no window, no audio device)
+
+| Machine | CPU | GPU | OS | What was measured |
+|---|---|---|---|---|
+| **Desktop workstation** | Intel Core i9-14900K | AMD Radeon RX 9070 XT (not used: the video core is CPU-rendered) | **Arch Linux** | Native-code mode runs ~15x faster than real time (36 000 frames in ~40 s). Render per frame: x1 1.7 ms, x2 6.7 ms, x3 15 ms, **x4 26.5 ms single-threaded -> 5.6 ms on 8 threads** (bit-identical output). Frames 300 / 700 / 1100 / 1500 are pixel-identical to MAME 0.289. |
+
+### Built and unit-tested only (GitHub Actions, no display)
+
+`linux-x86_64` (Ubuntu 24.04), `linux-arm64` (Ubuntu 24.04 arm runner), `windows-x64` (MinGW-w64) and `macos-universal` (macOS 15, arm64 + x86_64): the binary builds and the CTest suite passes. The game has **not** been run on Windows, macOS or any arm64 device.
+
+### Not tested yet
+
+- **Mali / Panfrost / libmali handhelds and the PortMaster zip** (`--handheld`, `ports/portmaster/`): packaged, never run on a device. The launcher and gptokeyb mapping are unverified.
+- **Steam Deck** hardware and SteamOS: only a desktop x86-64 gaming-mode session was tried.
+- **The `vulkan` and `gpu` SDL renderers**: selectable with `--renderer`, but every run so far used `opengles2` (and `software` in the offscreen checks).
+- **Gamepad input and the Select + Start menu** on a physical controller.
+- **Windows-on-ARM64, Android, Raspberry Pi / SBCs.**
+
+If you run it on another device, the `log.txt` lines (video driver, renderer, fps, `shown/s`, audio queue) are exactly what is needed to add a row here.
+
 ## Limitations
 
 - Native coverage is partial: only routines verified clean on the recorded runs are native (`src/native/native_profile.tsv`); 21 routines that write hardware ports the decomp does not model (watchdog, EEPROM pins, video control) and 7 with real differences stay interpreted. No "original slowdown" option yet.
