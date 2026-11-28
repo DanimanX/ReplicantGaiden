@@ -70,8 +70,11 @@ The arcade runs at `58.94 FPS` (100 % speed). Numbers below were measured with t
 | Device | CPU | GPU | Video driver / renderer | OS / session | Tested performance |
 |---|---|---|---|---|---|
 | **x86-64 PC (model not recorded), Steam Gaming Mode** | Intel Core Ultra 5 135H (4P+8E+2LP, 18 threads, `powersave` governor) | Intel Arc Graphics (Meteor Lake, Mesa, Xe KMD) | SDL `x11` (Xwayland inside gamescope) + `opengles2`; PipeWire audio | **CachyOS**, gamescope session, added as a non-Steam game | **x1: 59.0 fps, full speed.** **x4: 58.9 fps emulation, 58.9 frames/s shown** (render 13-15 ms avg on 8 threads, up to ~24 ms). Audio queue steady at ~80 ms, 0 drops / 0 underruns. |
+| **Anbernic RG34XX** | Allwinner H700 (4x Cortex-A53, 1.5 GHz max) | ARM Mali-G31 MP2 | SDL **2** (`replicantgaiden-sdl2` / PortMaster zip, the firmware's `libSDL2`): video driver `mali`, `opengles2`; ALSA audio | **Knulli** (Batocera 42, kernel 4.9) | **Plays at full game speed (58.6-59.6 emulation fps) with in-sync audio** (queue ~78 ms, 0 drops / 0 underruns), but only **~30 new frames/s reach the screen**: emulation costs ~14.8 ms per frame of the 16.7 ms budget, so the loop falls into 2 frames per vsync. Render x1: 18 ms on 1 thread, 6.9 ms on 3 (`RG_VIDEO_THREADS=3`). |
 
 Before 0.0.4 the same machine at x4 fell to ~48 fps emulation with the audio queue draining to 0 (single-threaded renderer inside the emulation loop). Before 0.0.3 the sound drifted out of sync after about a minute (sound ring overflow); both are fixed.
+
+**RG34XX notes.** Knulli's kernel 4.9 / Mali stack has no DRM (`/dev/dri`), so SDL3's `kmsdrm` driver cannot start; the handheld build therefore uses the firmware's own `libSDL2` (`-DRG_SDL2=ON`, same sources through `src/host/sdl_compat.h`, own 8x8 font for the menu). Where the time goes (3000 headless frames on the device): ~14.8 ms/frame of emulation, of which the ES5510 reverb DSP is the largest single piece (27 % in a local profile), the main-CPU native/interpreter split barely matters (interpreter-only: 14.0 ms/frame), and sound-sample generation is cheap. Reaching 60 shown fps needs the emulation off the vsync-blocked main thread and/or a cheaper ES5510 path.
 
 ### Headless / development only (no window, no audio device)
 
@@ -81,14 +84,14 @@ Before 0.0.4 the same machine at x4 fell to ~48 fps emulation with the audio que
 
 ### Built and unit-tested only (GitHub Actions, no display)
 
-`linux-x86_64` (Ubuntu 24.04), `linux-arm64` (Ubuntu 24.04 arm runner), `windows-x64` (MinGW-w64) and `macos-universal` (macOS 15, arm64 + x86_64): the binary builds and the CTest suite passes. The game has **not** been run on Windows, macOS or any arm64 device.
+`linux-x86_64` (Ubuntu 24.04), `linux-arm64` (Ubuntu 24.04 arm runner), `windows-x64` (MinGW-w64) and `macos-universal` (macOS 15, arm64 + x86_64): the binary builds and the CTest suite passes. The game has **not** been run on Windows or macOS.
 
 ### Not tested yet
 
-- **Mali / Panfrost / libmali handhelds and the PortMaster zip** (`--handheld`, `ports/portmaster/`): packaged, never run on a device. The launcher and gptokeyb mapping are unverified.
+- **Other Mali / Panfrost / libmali handhelds** (RGB30, RG353, Miyoo, TrimUI...): only the RG34XX / Knulli was tried. The PortMaster launcher was installed by hand there and has not been run through EmulationStation.
 - **Steam Deck** hardware and SteamOS: only a desktop x86-64 gaming-mode session was tried.
 - **The `vulkan` and `gpu` SDL renderers**: selectable with `--renderer`, but every run so far used `opengles2` (and `software` in the offscreen checks).
-- **Gamepad input and the Select + Start menu** on a physical controller.
+- **Gamepad input and the Select + Start menu** on a physical controller (the RG34XX run was started over SSH).
 - **Windows-on-ARM64, Android, Raspberry Pi / SBCs.**
 
 If you run it on another device, the `log.txt` lines (video driver, renderer, fps, `shown/s`, audio queue) are exactly what is needed to add a row here.
