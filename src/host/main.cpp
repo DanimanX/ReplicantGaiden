@@ -281,8 +281,13 @@ int main(int argc, char** argv) {
     if (handheld) { st.fullscreen = true; if (renderer_pref == "auto") renderer_pref = "opengles2,vulkan,software"; }
     // Fullscreen from the start (not after the fact): on fbdev/Mali handhelds a window bigger than the panel makes every
     // swap pay for a scaled surface.
-    SDL_Window* win = SDL_CreateWindow("ReplicantGaiden " RG_VERSION, 320 * st.window_scale * 4 / 3 * 1, 240 * st.window_scale,
-                                       SDL_WINDOW_RESIZABLE | (st.fullscreen ? RG_WINDOW_FULLSCREEN : 0));
+    const Uint32 wflags = SDL_WINDOW_RESIZABLE | (st.fullscreen ? RG_WINDOW_FULLSCREEN : 0);
+    SDL_Window* win = nullptr;
+    if (handheld && RG_WINDOW_GL) {                 // GL window up front (SDL2 handhelds); fall back to a plain one
+        rg_prepare_gl();
+        win = SDL_CreateWindow("ReplicantGaiden " RG_VERSION, 320 * st.window_scale * 4 / 3 * 1, 240 * st.window_scale, wflags | RG_WINDOW_GL);
+    }
+    if (!win) win = SDL_CreateWindow("ReplicantGaiden " RG_VERSION, 320 * st.window_scale * 4 / 3 * 1, 240 * st.window_scale, wflags);
     SDL_Renderer* ren = nullptr;
     if (win) {
         // Try each requested driver in order; a driver the build/GPU lacks just falls through to the next.
