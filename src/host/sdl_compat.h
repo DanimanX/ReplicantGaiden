@@ -9,6 +9,7 @@
 #define RG_EV_BTN(e)            ((e).gbutton.button)
 #define RG_EV_BTN_WHICH(e)      ((e).gbutton.which)
 #define RG_EV_KEY(e)            ((e).key.key)
+#define RG_WINDOW_FULLSCREEN    SDL_WINDOW_FULLSCREEN
 static inline SDL_AudioStream* rg_audio_open(int hz) {
     SDL_AudioSpec spec{SDL_AUDIO_S16, 2, hz};
     SDL_AudioStream* s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
@@ -30,6 +31,7 @@ static inline SDL_AudioStream* rg_audio_open(int hz) {
 #define RG_EV_BTN(e)            ((e).cbutton.button)
 #define RG_EV_BTN_WHICH(e)      ((e).cbutton.which)
 #define RG_EV_KEY(e)            ((e).key.keysym.sym)
+#define RG_WINDOW_FULLSCREEN    SDL_WINDOW_FULLSCREEN_DESKTOP
 
 // ---- types / constants -------------------------------------------------------------------------------------------
 typedef SDL_GameController SDL_Gamepad;

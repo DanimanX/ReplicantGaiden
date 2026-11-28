@@ -279,8 +279,10 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--renderer") && i + 1 < argc) renderer_pref = argv[++i];
     }
     if (handheld) { st.fullscreen = true; if (renderer_pref == "auto") renderer_pref = "opengles2,vulkan,software"; }
+    // Fullscreen from the start (not after the fact): on fbdev/Mali handhelds a window bigger than the panel makes every
+    // swap pay for a scaled surface.
     SDL_Window* win = SDL_CreateWindow("ReplicantGaiden " RG_VERSION, 320 * st.window_scale * 4 / 3 * 1, 240 * st.window_scale,
-                                       SDL_WINDOW_RESIZABLE);
+                                       SDL_WINDOW_RESIZABLE | (st.fullscreen ? RG_WINDOW_FULLSCREEN : 0));
     SDL_Renderer* ren = nullptr;
     if (win) {
         // Try each requested driver in order; a driver the build/GPU lacks just falls through to the next.
@@ -298,7 +300,12 @@ int main(int argc, char** argv) {
     }
     if (!ren) { std::fprintf(stderr, "window failed: %s\n", SDL_GetError()); return 1; }
     const char* renderer_name = SDL_GetRendererName(ren);
-    std::fprintf(stderr, "video driver %s, renderer %s\n", SDL_GetCurrentVideoDriver(), renderer_name ? renderer_name : "?");
+    {
+        int cw = 0, ch = 0, ow0 = 0, oh0 = 0;
+        SDL_GetWindowSize(win, &cw, &ch); SDL_GetCurrentRenderOutputSize(ren, &ow0, &oh0);
+        std::fprintf(stderr, "video driver %s, renderer %s, window %dx%d, output %dx%d\n", SDL_GetCurrentVideoDriver(),
+                     renderer_name ? renderer_name : "?", cw, ch, ow0, oh0);
+    }
     SDL_SetRenderVSync(ren, handheld ? 1 : 0);
     if (st.fullscreen) SDL_SetWindowFullscreen(win, true);
 
