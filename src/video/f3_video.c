@@ -611,7 +611,8 @@ static void *band_main(void *arg)
     return NULL;
 }
 
-/* Threads used for one frame: RG_VIDEO_THREADS overrides; by default scale >= 2 uses up to 8 cores, 1x stays serial. */
+/* Threads used for one frame: RG_VIDEO_THREADS overrides. By default scale >= 2 uses up to 8 cores; 1x stays serial except on
+   2..4-core CPUs (handhelds), where one thread cannot draw a frame inside its 16.7 ms budget (A53: 18 ms) and cores-1 are used. */
 static int video_threads(int scale)
 {
     static int override_n = -1, cores_n = 0;
@@ -627,7 +628,9 @@ static int video_threads(int scale)
     }
     if (override_n > 0)
         return override_n > MAX_BANDS ? MAX_BANDS : override_n;
-    return scale >= 2 ? cores_n : 1;
+    if (scale >= 2)
+        return cores_n;
+    return (cores_n >= 2 && cores_n <= 4) ? cores_n - 1 : 1;
 }
 
 void f3v_render(const f3v_inputs_t *in, uint32_t *rgba, int scale)
