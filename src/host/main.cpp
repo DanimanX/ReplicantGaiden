@@ -22,6 +22,21 @@ extern "C" {
 #define RG_VERSION "dev"
 #endif
 
+#ifdef __linux__
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+// Per-thread nice value (Linux threads are schedulable entities with their own nice). Emulation must never lose CPU to the
+// renderer: a dropped video frame costs one picture, a late emulation frame slows the game and starves the audio.
+static void rg_thread_nice(int n) {
+    const char* e = std::getenv("RG_NICE");
+    if (e && std::atoi(e) == 0) return;               // RG_NICE=0: leave priorities alone
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), n);   // raising priority needs root/CAP_SYS_NICE; failure is harmless
+}
+#else
+static void rg_thread_nice(int) {}
+#endif
+
 static f3_machine_t M;
 
 // MAME draws sprites from the list captured at the previous screen update (Darius Gaiden: sprite_lag 2),
@@ -75,6 +90,7 @@ public:
     double last_render_ms() { std::lock_guard<std::mutex> l(mu_); return last_ms_; }
 private:
     void run() {
+        rg_thread_nice(5);                            // the renderer yields to emulation; its band threads inherit this
         std::vector<uint32_t> back;
         for (;;) {
             int scale;
@@ -411,7 +427,21 @@ int main(int argc, char** argv) {
     std::atomic<bool> emu_idle{false}, emu_quit{false}, resubmit_a{true};
     std::mutex smu;                                  // guards `as` and ph_emu, which the main thread reads for the log line
     avideo = new AsyncRender(M);
+    // RG_PRESS="5:100-110,1:300-310,z:400-4000": scripted input by emulated frame number (device tests without a pad)
+    struct AutoPress { char k; int a, b; };
+    std::vector<AutoPress> autopress;
+    if (const char* ap = std::getenv("RG_PRESS")) {
+        std::string spec = ap; size_t pos = 0;
+        while (pos < spec.size()) {
+            size_t c = spec.find(',', pos);
+            std::string item = spec.substr(pos, c == std::string::npos ? std::string::npos : c - pos);
+            pos = c == std::string::npos ? spec.size() : c + 1;
+            AutoPress pr;
+            if (std::sscanf(item.c_str(), "%c:%d-%d", &pr.k, &pr.a, &pr.b) == 3) autopress.push_back(pr);
+        }
+    }
     std::thread emu_th([&] {
+        rg_thread_nice(-8);
         Uint64 last = SDL_GetTicksNS();
         double acc = 0;
         bool pending = true;                          // a video snapshot still has to be handed to the render thread
@@ -425,6 +455,20 @@ int main(int argc, char** argv) {
                 acc -= frame_ns;
                 const uint32_t iv = in_a.load();
                 M.in0 = (uint16_t)iv; M.in1 = (uint16_t)(iv >> 16); M.coin_pins = (uint8_t)coin_a.load();
+                for (const AutoPress& pr : autopress) {
+                    if ((int)M.frame < pr.a || (int)M.frame > pr.b) continue;
+                    switch (pr.k) {
+                    case '5': M.coin_pins &= (uint8_t)~0x10; break;
+                    case '1': M.in0 &= (uint16_t)~(1u << 12); break;
+                    case '2': M.in0 &= (uint16_t)~(1u << 13); break;
+                    case 'z': M.in0 &= (uint16_t)~(1u << 0); break;
+                    case 'x': M.in0 &= (uint16_t)~(1u << 1); break;
+                    case 'u': M.in1 &= (uint16_t)~(1u << 0); break;
+                    case 'd': M.in1 &= (uint16_t)~(1u << 1); break;
+                    case 'l': M.in1 &= (uint16_t)~(1u << 2); break;
+                    case 'r': M.in1 &= (uint16_t)~(1u << 3); break;
+                    }
+                }
                 f3_run_frame(&M); SH.push(M.spr); ran = true; fps_frames_a.fetch_add(1);
                 audio_acc += (double)(int)EN_OUTPUT_HZ / 58.94;
                 int want = (int)audio_acc; audio_acc -= want;
