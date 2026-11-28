@@ -6,6 +6,8 @@
 
 **ReplicantGaiden** is a native PC / handheld recompilation of **Darius Gaiden** (Taito F3, 1994), built on the C decompilation produced by [Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp) and the host/menu/porting layer of [ProjectDural](https://github.com/DanimanX/ProjectDural).
 
+Follow development and release news on X: **[@DanimanX](https://x.com/DanimanX)**.
+
 > **You must own an original copy of the game.** ReplicantGaiden does not include *Darius Gaiden*: supply your own `dariusg.zip` (from your own board or a legally obtained dump). The recompiled routines are derived from that game's program; do not redistribute them or the ROM. The program shows this notice at start-up.
 
 > **Status: 0.0.7.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
@@ -141,6 +143,10 @@ If you run it on another device, the `log.txt` lines (video driver, renderer, fp
 No ROMs are included. You must supply your own legally dumped MAME `dariusg.zip`.
 
 *"Darius Gaiden"* and *"Taito F3"* are trademarks of Taito Corporation. This project is independent and not affiliated with Taito.
+
+## Contact
+
+News, test reports and questions: **[@DanimanX on X](https://x.com/DanimanX)** or [GitHub issues](https://github.com/DanimanX/ReplicantGaiden/issues).
 
 ## Licence
 
