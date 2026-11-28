@@ -1,6 +1,6 @@
 // SDL3 <-> SDL2 compatibility for the host. The host is written against the SDL3 API; with -DRG_SDL2 (handhelds whose
 // firmware ships a working libSDL2 for the GPU, e.g. Knulli/muOS on Mali, where SDL3 has no usable video driver) this
-// header maps the few differing calls onto SDL2 (>= 2.0.18). Without RG_SDL2 it only includes SDL3.
+// header maps the few differing calls onto SDL2 (>= 2.0.12; SDL_RenderSetVSync from 2.0.18 is looked up at run time). Without RG_SDL2 it only includes SDL3.
 #pragma once
 #ifndef RG_SDL2
 #include <SDL3/SDL.h>
@@ -20,6 +20,7 @@ static inline SDL_AudioStream* rg_audio_open(int hz) {
 #include <SDL.h>
 #include <SDL_main.h>
 #include <cstdarg>
+#include <dlfcn.h>
 #include <cstdio>
 #include <chrono>
 #include <cstring>
@@ -68,6 +69,17 @@ typedef SDL_GameControllerAxis SDL_GamepadAxis;
 static inline SDL_Window* rg_create_window(const char* title, int w, int h, Uint32 flags) {
     return SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
 }
+// SDL_RenderSetVSync only exists from SDL 2.0.18; old firmwares (ArkOS: 2.0.14) lack it, so it is resolved at run time and,
+// when missing, the renderer is created with vsync on (the handheld profile always runs with vsync).
+typedef int (*rg_vsync_fn)(SDL_Renderer*, int);
+static inline rg_vsync_fn rg_vsync_ptr(void) {
+    static const rg_vsync_fn f = (rg_vsync_fn)dlsym(RTLD_DEFAULT, "SDL_RenderSetVSync");
+    return f;
+}
+static inline int rg_set_vsync(SDL_Renderer* r, int on) {
+    if (rg_vsync_fn f = rg_vsync_ptr()) return f(r, on);
+    return on ? 0 : -1;                                  // fixed at creation: on
+}
 static inline SDL_Renderer* rg_create_renderer(SDL_Window* win, const char* name) {
     int idx = -1;
     Uint32 flags = SDL_RENDERER_ACCELERATED;
@@ -80,6 +92,7 @@ static inline SDL_Renderer* rg_create_renderer(SDL_Window* win, const char* name
         if (idx < 0) { SDL_SetError("render driver '%s' not available", name); return nullptr; }
         flags = std::strcmp(name, "software") == 0 ? SDL_RENDERER_SOFTWARE : 0;
     }
+    if (!rg_vsync_ptr()) flags |= SDL_RENDERER_PRESENTVSYNC;
     return SDL_CreateRenderer(win, idx, flags);
 }
 static inline int rg_set_fullscreen(SDL_Window* w, bool on) { return SDL_SetWindowFullscreen(w, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0); }
@@ -98,7 +111,7 @@ static inline SDL_Surface* rg_read_pixels(SDL_Renderer* r) {
 #define SDL_RenderFillRect SDL_RenderFillRectF
 #define SDL_DestroySurface SDL_FreeSurface
 #define SDL_GetCurrentRenderOutputSize SDL_GetRendererOutputSize
-#define SDL_SetRenderVSync(r, v) SDL_RenderSetVSync(r, v)
+#define SDL_SetRenderVSync(r, v) rg_set_vsync(r, v)
 
 // ---- functions that only exist in SDL3 ---------------------------------------------------------------------------
 static inline Uint64 SDL_GetTicksNS(void) {
