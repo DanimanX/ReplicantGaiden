@@ -205,6 +205,11 @@
  * large value.  This allows host programs to be nicer when it comes to
  * fetching immediate data and instructions on a banked memory system.
  */
+/* Save D0-D7/A0-A7 before every instruction so m68k_pulse_bus_error() can restore them (off: never used here). */
+#ifndef M68K_SAVE_DA
+#define M68K_SAVE_DA                M68K_OPT_OFF
+#endif
+
 #ifndef M68K_MONITOR_PC
 #define M68K_MONITOR_PC             M68K_OPT_OFF
 #define M68K_SET_PC_CALLBACK(A)     your_pc_changed_handler_function(A)
