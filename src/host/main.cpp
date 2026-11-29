@@ -445,11 +445,17 @@ int main(int argc, char** argv) {
         Uint64 last = SDL_GetTicksNS();
         double acc = 0;
         bool pending = true;                          // a video snapshot still has to be handed to the render thread
+        bool audio_paused = false;
         while (!emu_quit.load()) {
             const Uint64 now = SDL_GetTicksNS();
             acc += (double)(now - last); last = now;
             if (acc > frame_ns * 5) acc = frame_ns * 5;
-            if (emu_idle.load()) acc = 0;             // menu / pause: nothing runs, nothing to catch up on
+            const bool idle = emu_idle.load();
+            if (idle) acc = 0;                        // menu / pause: nothing runs, nothing to catch up on
+            if (astream && idle != audio_paused) {    // keep the queued audio while idle instead of letting it underrun
+                rg_audio_pause(astream, idle);
+                audio_paused = idle;
+            }
             bool ran = false;
             while (acc >= frame_ns) {
                 acc -= frame_ns;

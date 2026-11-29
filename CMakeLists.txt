@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ReplicantGaiden VERSION 0.0.7 LANGUAGES C CXX)
+project(ReplicantGaiden VERSION 0.0.8 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
@@ -59,6 +59,10 @@ target_compile_options(f3video PRIVATE -Wall -Wextra)
 
 add_executable(replicantgaiden src/host/main.cpp)
 target_link_libraries(replicantgaiden PRIVATE ${RG_SDL_TARGET} f3machine f3video)
+option(RG_STATIC_CXX "Link libstdc++/libgcc statically (handheld builds made on an old glibc)" OFF)
+if(RG_STATIC_CXX)
+  target_link_options(replicantgaiden PRIVATE -static-libstdc++ -static-libgcc)
+endif()
 if(MINGW)
   # Ship one self-contained .exe: without this it needs libstdc++-6.dll, libgcc_s_seh-1.dll and libwinpthread-1.dll from
   # MSYS2, which a normal Windows (or Wine/Proton) install does not have (loader error c0000135).
@@ -66,6 +70,7 @@ if(MINGW)
 endif()
 if(RG_SDL2)
   target_compile_definitions(replicantgaiden PRIVATE RG_SDL2=1)
+  target_link_libraries(replicantgaiden PRIVATE ${CMAKE_DL_LIBS})
 endif()
 target_compile_options(replicantgaiden PRIVATE -Wall -Wextra)
 target_compile_definitions(replicantgaiden PRIVATE RG_VERSION="${PROJECT_VERSION}")

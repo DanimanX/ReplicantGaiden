@@ -5,12 +5,14 @@ XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 if [ -d "/opt/system/Tools/PortMaster/" ]; then controlfolder="/opt/system/Tools/PortMaster"
 elif [ -d "/opt/tools/PortMaster/" ]; then controlfolder="/opt/tools/PortMaster"
 elif [ -d "$XDG_DATA_HOME/PortMaster/" ]; then controlfolder="$XDG_DATA_HOME/PortMaster"
+elif [ -f "/mnt/SDCARD/App/PortMaster/control.txt" ]; then controlfolder="/mnt/SDCARD/App/PortMaster"   # spruce (TrimUI / Miyoo)
 else controlfolder="/roms/ports/PortMaster"; fi
 [ -f "$controlfolder/control.txt" ] && source "$controlfolder/control.txt"
 [ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
 get_controls 2>/dev/null
 
-GAMEDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/replicantgaiden"
+# $0, not ${BASH_SOURCE[0]}: on some firmwares (spruce) /bin/bash is busybox ash, where BASH_SOURCE is a syntax error.
+GAMEDIR="$(cd "$(dirname "$0")" && pwd)/replicantgaiden"
 cd "$GAMEDIR" || exit 1
 export XDG_DATA_HOME="$GAMEDIR/conf"
 # Controller mapping, same preset as ProjectDural: PortMaster's own mapping when it provides one, otherwise the built-in
