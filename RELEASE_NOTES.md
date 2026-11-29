@@ -1,3 +1,11 @@
+## ReplicantGaiden 0.0.9 — louder audio
+
+**Audio**
+- **The sound was very quiet on every device.** The Taito EN board mix peaks around -21 dBFS (RMS ~-41 dBFS in play). The host output now gets a **+18 dB boost** by default, with a soft limiter above 85 % of full scale so loud moments bend instead of clipping (in the reference play-through: peaks -3.2 dBFS, RMS -23.7 dBFS, limiter never reached).
+- New menu item **Audio boost** (0 to +24 dB in 3 dB steps), saved as `boost_db` in `settings.ini`. Volume still scales on top of it.
+- Emulation is unchanged: `--wav` captures stay raw and bit-identical.
+- Checked by ear on the Anbernic RG34XX (Knulli), Powkiddy RGB30 (ArkOS) and TrimUI Smart Pro (spruce).
+
 ## ReplicantGaiden 0.0.8 — more handhelds: ArkOS (RGB30) and spruce (TrimUI Smart Pro)
 
 **Handhelds**

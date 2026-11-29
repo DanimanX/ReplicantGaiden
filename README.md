@@ -10,20 +10,20 @@ Follow development and release news on X: **[@DanimanX](https://x.com/DanimanX)*
 
 > **You must own an original copy of the game.** ReplicantGaiden does not include *Darius Gaiden*: supply your own `dariusg.zip` (from your own board or a legally obtained dump). The recompiled routines are derived from that game's program; do not redistribute them or the ROM. The program shows this notice at start-up.
 
-> **Status: 0.0.8.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
+> **Status: 0.0.9.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
 
 <p align="center">
   <img src="assets/replicantgaiden-demo.gif" alt="ReplicantGaiden running: attract mode, a credit, gameplay in zone A, then the in-game menu raising the internal resolution to 4x, switching to bilinear filtering and turning on the FPS overlay" width="496">
 </p>
 <p align="center"><sub>Attract mode, coin and start, zone A, then the in-game menu (Esc / Select+Start): internal resolution 1x → 4x, bilinear filter, FPS overlay. Recorded from the Linux build.</sub></p>
 
-## What works in 0.0.8
+## What works in 0.0.9
 
 - **Recompiled game code:** 2583 routines (2415 of the 2606 decompiled function addresses) are hooked; those that matched the interpreter in differential testing run as native C (~80 % of emulated CPU cycles, ~44 % excluding the idle loop). Anything else, and any call that hits an undecompiled path, rolls back its RAM writes and runs in the interpreter. `--interpreter` runs everything interpreted; `--native-verify` diffs every call against it.
 
 - **Main CPU (fallback):** Musashi 68EC020 interpreter running the original program ROM, with the F3 memory map, IRQ2/IRQ3 timing, 93C46 EEPROM (MAME-compatible `eeprom.nv`) and the watchdog reset the game relies on at first boot.
 - **Video:** C port of MAME's Taito F3 renderer (four playfields, text, pivot, sprites, line RAM effects, alpha blending, MAME's two-frame sprite lag).
-- **Sound:** Taito EN board — 68000 sound CPU, ES5505, ES5510 reverb, MB87078 — ported from MAME, 48 kHz output.
+- **Sound:** Taito EN board — 68000 sound CPU, ES5505, ES5510 reverb, MB87078 — ported from MAME, 48 kHz output. The board's own mix is quiet (peaks ~-21 dBFS), so the host adds an adjustable **audio boost** (default +18 dB, 0 to +24 dB in the menu, `boost_db` in `settings.ini`) with a soft limiter.
 - **Internal resolution:** render at 1x–4x the native 320x232 (geometry is re-rasterised, not just upscaled), plus 4:3 / integer / stretch aspect and nearest / bilinear filtering.
 - **Host:** SDL3 window, keyboard and gamepad (2 players), in-game settings menu, `settings.ini`. An SDL2 build (`replicantgaiden-sdl2`, PortMaster zip) for handhelds whose firmware has no SDL3 video driver; full speed on an Anbernic RG34XX.
 - **Verified against MAME:** frames 300, 700, 1100 and 1500 of the attract mode are **pixel-identical** to MAME 0.289 snapshots (see [Verification](#verification)).
