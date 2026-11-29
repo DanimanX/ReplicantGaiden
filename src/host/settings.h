@@ -13,6 +13,7 @@ struct Settings {
     bool show_fps = false;
     bool fullscreen = false;
     int volume = 100;       // 0..100
+    int boost_db = 18;      // 0..24: output gain before the soft limiter (the board's own mix peaks around -21 dBFS)
     std::string renderer = "auto";   // auto | vulkan | opengles2 | opengl | gpu | software (comma list = preference order)
     void load(const char* path) {
         FILE* f = std::fopen(path, "r");
@@ -30,6 +31,7 @@ struct Settings {
             else if (k == "linear") linear = std::atoi(v) != 0;
             else if (k == "show_fps") show_fps = std::atoi(v) != 0;
             else if (k == "volume") volume = std::atoi(v);
+            else if (k == "boost_db") boost_db = std::atoi(v);
             else if (k == "renderer") renderer = v;
             else if (k == "fullscreen") fullscreen = std::atoi(v) != 0;
         }
@@ -37,13 +39,14 @@ struct Settings {
         if (render_scale < 1 || render_scale > 4) render_scale = 1;
         if (window_scale < 1 || window_scale > 8) window_scale = 3;
         if (volume < 0 || volume > 100) volume = 100;
+        if (boost_db < 0 || boost_db > 24) boost_db = 18;
         if (aspect < 0 || aspect > 2) aspect = 0;
     }
     void save(const char* path) const {
         FILE* f = std::fopen(path, "w");
         if (!f) return;
-        std::fprintf(f, "# ReplicantGaiden settings\nrom=%s\nwindow_scale=%d\nrender_scale=%d\naspect=%d\nlinear=%d\nshow_fps=%d\nfullscreen=%d\nvolume=%d\nrenderer=%s\n",
-                     rom.c_str(), window_scale, render_scale, aspect, linear, show_fps, fullscreen, volume, renderer.c_str());
+        std::fprintf(f, "# ReplicantGaiden settings\nrom=%s\nwindow_scale=%d\nrender_scale=%d\naspect=%d\nlinear=%d\nshow_fps=%d\nfullscreen=%d\nvolume=%d\nboost_db=%d\nrenderer=%s\n",
+                     rom.c_str(), window_scale, render_scale, aspect, linear, show_fps, fullscreen, volume, boost_db, renderer.c_str());
         std::fclose(f);
     }
 };
