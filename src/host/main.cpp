@@ -2,6 +2,7 @@
 #include "sdl_compat.h"
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <condition_variable>
@@ -36,6 +37,15 @@ static void rg_thread_nice(int n) {
 #else
 static void rg_thread_nice(int) {}
 #endif
+
+// Soft limiter: linear up to 0.85 of full scale, then a tanh knee that approaches full scale without ever clipping.
+static inline int16_t rg_soft_limit(float x) {
+    const float t = 0.85f * 32767.0f, r = 32767.0f - t;
+    const float a = std::fabs(x);
+    if (a <= t) return (int16_t)std::lrint(x);
+    const float y = t + r * std::tanh((a - t) / r);
+    return (int16_t)std::lrint(x < 0 ? -y : y);
+}
 
 static f3_machine_t M;
 
@@ -348,7 +358,7 @@ int main(int argc, char** argv) {
     bool running = true, paused = false;
     const double frame_ns = 1e9 / 58.94;
     double fps = 0; Uint64 fps_t = SDL_GetTicksNS();
-    const int NITEMS = 7;
+    const int NITEMS = 8;
     int notice_frames = 480;
     struct AudioStats {
         bool ctrl = true, started = false;
@@ -377,8 +387,9 @@ int main(int argc, char** argv) {
             if (sel == 2) st.linear = !st.linear;
             if (sel == 3) st.show_fps = !st.show_fps;
             if (sel == 4) st.volume = SDL_clamp(st.volume + (k == SDLK_RETURN ? 0 : d * 10), 0, 100);
-            if (sel == 5) { st.save("settings.ini"); menu = false; }
-            if (sel == 6) { st.save("settings.ini"); running = false; }
+            if (sel == 5) st.boost_db = SDL_clamp(st.boost_db + (k == SDLK_RETURN ? 0 : d * 3), 0, 24);
+            if (sel == 6) { st.save("settings.ini"); menu = false; }
+            if (sel == 7) { st.save("settings.ini"); running = false; }
         }
     };
     // Gamepad menu: Select+Start toggles it (Guide is captured by Steam). Back alone = coin, but only on release and only if
@@ -423,7 +434,7 @@ int main(int argc, char** argv) {
     // can never stall it. The main thread owns SDL events/input/presentation; they meet through the atomics below, the
     // audio device (thread-safe) and AsyncRender (mutex). `M` and the sprite history belong to the emulation thread.
     std::atomic<uint32_t> in_a{0xFFFFFFFFu};          // in0 | in1 << 16 (active low), already masked while the menu is open
-    std::atomic<int> coin_a{0xFE}, vol_a{st.volume}, scale_a{st.render_scale}, ring_a{0}, fps_frames_a{0};
+    std::atomic<int> coin_a{0xFE}, vol_a{st.volume}, boost_a{st.boost_db}, scale_a{st.render_scale}, ring_a{0}, fps_frames_a{0};
     std::atomic<bool> emu_idle{false}, emu_quit{false}, resubmit_a{true};
     std::mutex smu;                                  // guards `as` and ph_emu, which the main thread reads for the log line
     avideo = new AsyncRender(M);
@@ -481,8 +492,10 @@ int main(int argc, char** argv) {
                 abuf.assign((size_t)want * 2, 0);
                 int got = f3_audio_render(&M, abuf.data(), want);
                 if (astream && got > 0) {
-                    const int vol = vol_a.load();
-                    for (int16_t& v : abuf) v = (int16_t)(v * vol / 100);
+                    // The Taito EN mix is quiet (peaks ~-21 dBFS, RMS ~-41 dBFS in play): apply the boost and the volume, then
+                    // a soft limiter so the loudest moments bend instead of clipping. Host output only: --wav stays raw.
+                    const float g = std::pow(10.0f, (float)boost_a.load() / 20.0f) * (float)vol_a.load() / 100.0f;
+                    for (int16_t& v : abuf) v = rg_soft_limit((float)v * g);
                     const int queued = SDL_GetAudioStreamQueued(astream);      // bytes, 4 per stereo frame
                     const double q_ms = queued / 4.0 * 1000.0 / (double)(int)EN_OUTPUT_HZ;
                     std::lock_guard<std::mutex> l(smu);
@@ -587,7 +600,7 @@ int main(int argc, char** argv) {
         in_a.store((uint32_t)in0 | ((uint32_t)in1 << 16));
         coin_a.store((uint8_t)(coin & ~((!menu && ks[SDL_SCANCODE_5]) ? 0x10 : 0)));
         emu_idle.store(paused || menu);
-        vol_a.store(st.volume);
+        vol_a.store(st.volume); boost_a.store(st.boost_db);
 
         const Uint64 now = SDL_GetTicksNS();
         if (now - fps_t > 1000000000ull) { fps = fps_frames_a.exchange(0) * 1e9 / (double)(now - fps_t); fps_t = now; }
@@ -675,14 +688,15 @@ int main(int argc, char** argv) {
             SDL_RenderFillRect(ren, &full);
             SDL_SetRenderScale(ren, (float)k, (float)k);
             static const char* aspects[] = {"4:3 original", "Integer", "Stretch"};
-            char line[7][80];
+            char line[8][80];
             std::snprintf(line[0], 80, "Internal resolution  < %dx (%dx%d) >", st.render_scale, F3V_WIDTH * st.render_scale, F3V_HEIGHT * st.render_scale);
             std::snprintf(line[1], 80, "Aspect  < %s >", aspects[st.aspect]);
             std::snprintf(line[2], 80, "Filter  < %s >", st.linear ? "Bilinear" : "Nearest");
             std::snprintf(line[3], 80, "FPS overlay  < %s >", st.show_fps ? "On" : "Off");
             std::snprintf(line[4], 80, "Volume  < %d%% >", st.volume);
-            std::snprintf(line[5], 80, "Save settings and close");
-            std::snprintf(line[6], 80, "Quit ReplicantGaiden");
+            std::snprintf(line[5], 80, "Audio boost  < +%d dB >", st.boost_db);
+            std::snprintf(line[6], 80, "Save settings and close");
+            std::snprintf(line[7], 80, "Quit ReplicantGaiden");
             auto centered = [&](float y, const char* t) { SDL_RenderDebugText(ren, (lw - 8.0f * (float)std::strlen(t)) / 2, y, t); };
             char title[64]; std::snprintf(title, sizeof title, "ReplicantGaiden %s", RG_VERSION);
             SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
