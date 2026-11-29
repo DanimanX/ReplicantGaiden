@@ -16,6 +16,10 @@ static inline SDL_AudioStream* rg_audio_open(int hz) {
     if (s) SDL_ResumeAudioStreamDevice(s);
     return s;
 }
+// Menu / pause: stop the device so the queued audio is kept instead of playing out and underrunning.
+static inline void rg_audio_pause(SDL_AudioStream* s, bool pause) {
+    if (pause) SDL_PauseAudioStreamDevice(s); else SDL_ResumeAudioStreamDevice(s);
+}
 #else
 #include <SDL.h>
 #include <SDL_main.h>
@@ -189,6 +193,7 @@ static inline RgAudio* rg_audio_open(int hz) {
     return a;
 }
 static inline int SDL_GetAudioStreamQueued(RgAudio* a) { return (int)SDL_GetQueuedAudioSize(a->dev); }
+static inline void rg_audio_pause(RgAudio* a, bool pause) { SDL_PauseAudioDevice(a->dev, pause ? 1 : 0); }
 static inline void SDL_SetAudioStreamFrequencyRatio(RgAudio* a, float r) { a->ratio = r; }
 static inline void SDL_PutAudioStreamData(RgAudio* a, const void* data, int bytes) {
     const int16_t* in = (const int16_t*)data;
