@@ -10,14 +10,14 @@ Follow development and release news on X: **[@DanimanX](https://x.com/DanimanX)*
 
 > **You must own an original copy of the game.** ReplicantGaiden does not include *Darius Gaiden*: supply your own `dariusg.zip` (from your own board or a legally obtained dump). The recompiled routines are derived from that game's program; do not redistribute them or the ROM. The program shows this notice at start-up.
 
-> **Status: 0.0.7.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
+> **Status: 0.0.8.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
 
 <p align="center">
   <img src="assets/replicantgaiden-demo.gif" alt="ReplicantGaiden running: attract mode, a credit, gameplay in zone A, then the in-game menu raising the internal resolution to 4x, switching to bilinear filtering and turning on the FPS overlay" width="496">
 </p>
 <p align="center"><sub>Attract mode, coin and start, zone A, then the in-game menu (Esc / Select+Start): internal resolution 1x → 4x, bilinear filter, FPS overlay. Recorded from the Linux build.</sub></p>
 
-## What works in 0.0.7
+## What works in 0.0.8
 
 - **Recompiled game code:** 2583 routines (2415 of the 2606 decompiled function addresses) are hooked; those that matched the interpreter in differential testing run as native C (~80 % of emulated CPU cycles, ~44 % excluding the idle loop). Anything else, and any call that hits an undecompiled path, rolls back its RAM writes and runs in the interpreter. `--interpreter` runs everything interpreted; `--native-verify` diffs every call against it.
 
@@ -78,8 +78,12 @@ The arcade runs at `58.94 FPS` (100 % speed). Numbers below were measured with t
 |---|---|---|---|---|---|
 | **x86-64 PC (model not recorded), Steam Gaming Mode** | Intel Core Ultra 5 135H (4P+8E+2LP, 18 threads, `powersave` governor) | Intel Arc Graphics (Meteor Lake, Mesa, Xe KMD) | SDL `x11` (Xwayland inside gamescope) + `opengles2`; PipeWire audio | **CachyOS**, gamescope session, added as a non-Steam game | **x1: 59.0 fps, full speed.** **x4: 58.9 fps emulation, 58.9 frames/s shown** (render 13-15 ms avg on 8 threads, up to ~24 ms). Audio queue steady at ~80 ms, 0 drops / 0 underruns. |
 | **Anbernic RG34XX** | Allwinner H700 (4x Cortex-A53, 1.5 GHz max) | ARM Mali-G31 MP2 | SDL **2** (PortMaster zip / `replicantgaiden-sdl2`, the firmware's `libSDL2`): video driver `mali`, `opengles2`; ALSA audio | **Knulli** (Batocera 42, kernel 4.9) | **x1: full speed in gameplay, 58.9-59.0 frames/s shown at 59.0 emulation fps**, audio queue ~80 ms, 0 drops / 0 underruns over an 83 s scripted play-through. Emulation 10-12 ms avg / 15-17 ms max per frame (ES5510 on its own thread), render 8-13 ms (3 threads). Launched from EmulationStation's Ports menu and played with the built-in controls (RG34XX controller preset): plays smoothly. |
+| **Powkiddy RGB30** | Rockchip RK3566 (4x Cortex-A55, 2.0 GHz) | ARM Mali-G52 | SDL 2.0.14 (firmware): `KMSDRM`, `opengles2`; ALSA audio | **ArkOS** (Ubuntu 19.10 base, glibc 2.30) | **x1: full speed, 57.5-59 frames/s shown at 58-60 emulation fps**, 0 underruns over 60 s of scripted play (720x720 screen). Emulation 6.7-14 ms avg per frame, 10.8 ms in a headless gameplay profile; 3000 headless frames in 26.5 s (real time 50.9 s). Built-in pad (`retrogame_joypad`) detected; launched from EmulationStation's Ports menu and played: works. |
+| **TrimUI Smart Pro** | Allwinner A133P (4x Cortex-A53, 1.8 GHz) | PowerVR GE8300 | SDL 2.26.5 (TrimUI): video driver `mali`, `opengles2`; ALSA audio | **spruce** (TinaLinux, glibc 2.33) | **x1: full speed, 58.9-60.3 frames/s shown at 58.3-59.3 emulation fps**, 100 s of real play from the spruce Ports menu (1280x720). Emulation 7-12 ms avg per frame (9.7 ms in a headless gameplay profile), render 4.6-12.7 ms. Built-in pad seen as "Xbox 360 Controller", no mapping needed. |
 
 Before 0.0.4 the same machine at x4 fell to ~48 fps emulation with the audio queue draining to 0 (single-threaded renderer inside the emulation loop). Before 0.0.3 the sound drifted out of sync after about a minute (sound ring overflow); both are fixed.
+
+**Handheld build.** The PortMaster zip's binary is built in an `ubuntu:18.04` container (`tools/build_handheld_legacy.sh`: GCC 11, static libstdc++) so it only needs **glibc 2.17** and the firmware's **SDL2 >= 2.0.12**; `SDL_RenderSetVSync` (SDL 2.0.18) is looked up at run time. Before 0.0.8 it needed glibc 2.38 and did not start on ArkOS (glibc 2.30). The launcher uses `$0` rather than `BASH_SOURCE`, because spruce's `/bin/bash` is busybox.
 
 **RG34XX notes.** Knulli's kernel 4.9 / Mali stack has no DRM (`/dev/dri`), so SDL3's `kmsdrm` driver cannot start; the handheld build therefore uses the firmware's own `libSDL2` (`-DRG_SDL2=ON`, same sources through `src/host/sdl_compat.h`, own 8x8 font for the menu). What it took to reach 60 shown fps on a 1.5 GHz A53 (all at x1, EmulationStation stopped, 23 s runs):
 
@@ -123,7 +127,7 @@ Releases up to **0.0.6** shipped a Windows `.exe` that needed MinGW's `libstdc++
 
 ### Not tested yet
 
-- **Other Mali / Panfrost / libmali handhelds** (RGB30, RG353, Miyoo, TrimUI...): only the RG34XX / Knulli was tried (launcher copied by hand, not installed through the PortMaster app).
+- **Other handhelds and firmwares** (RG353, RG35XX, Miyoo Flip, ROCKNIX, muOS...): only the RG34XX (Knulli), RGB30 (ArkOS) and TrimUI Smart Pro (spruce) were tried, each with the launcher copied by hand rather than installed through the PortMaster app.
 - **Steam Deck** hardware and SteamOS: only a desktop x86-64 gaming-mode session was tried.
 - **The `vulkan` and `gpu` SDL renderers**: selectable with `--renderer`, but every run so far used `opengles2` (and `software` in the offscreen checks).
 - **Windows-on-ARM64, Android, Raspberry Pi / SBCs.**

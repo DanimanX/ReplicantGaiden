@@ -1,3 +1,13 @@
+## ReplicantGaiden 0.0.8 — more handhelds: ArkOS (RGB30) and spruce (TrimUI Smart Pro)
+
+**Handhelds**
+- **The PortMaster binary now runs on old firmwares.** It is built in an Ubuntu 18.04 container (GCC 11, static libstdc++), so it needs only glibc 2.17 and the firmware's SDL2 >= 2.0.12. Until 0.0.7 it needed glibc 2.38 and failed to start on ArkOS (glibc 2.30). `SDL_RenderSetVSync` (SDL 2.0.18+) is resolved at run time; with older SDL the renderer is created with vsync on.
+- **Launcher works on busybox shells** (spruce's `/bin/bash` is busybox: `BASH_SOURCE` was a syntax error) and finds spruce's PortMaster folder.
+- Tested at full speed, 0 audio underruns in play: **Powkiddy RGB30 / ArkOS**, **TrimUI Smart Pro / spruce**, and again the **Anbernic RG34XX / Knulli** with the new binary.
+
+**Fixes**
+- Opening the menu or pausing no longer underruns the audio: the device is paused and the queued sound kept.
+
 ## ReplicantGaiden 0.0.7 — Windows build fix
 
 **Fixes**
