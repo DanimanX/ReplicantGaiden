@@ -1,3 +1,15 @@
+## ReplicantGaiden 0.1.0 — Full-Color Boss Bezel Assets, Audio Remaster, HD Textures & Tabbed Submenus
+
+**Visuals & 16:9 Interactive Cockpit Bezel**
+- **Full-color shaded boss assets** (`src/host/boss_assets.cpp`): redesigned all 17 *Darius Gaiden* biomechanical bosses across all 28 zones (`A`–`V'`) with arcade-faithful metallic color palettes, specular highlights, armored segmentation, glowing eyes/cores, and animated jaws/fins/tentacles.
+- **Maximized 16:9 cockpit bezel** (`src/host/bezel.*`): central 4:3 game viewport fills ~94% of screen height (auto-hides on 4:3 screens), with live animated 8-way joystick & buttons, 7-segment Stage/Zone display, ship lives/shield/power-ups, *Silver Hawk* wireframe, 28-zone branching pyramid minimap, tactical radar with live stage progress %, and segmented boss HP meter.
+- **Real-time HD Textures** (`src/video/hd_upscale.*`): multi-threaded xBR-inspired 2x/3x/4x upscaler toggleable live in the `VIDEO` submenu, plus optional **CRT Scanlines** (`Off / Subtle / Strong`).
+
+**Audio & UI**
+- **Studio Remaster DSP** (`src/host/audio_remaster.*`): real-time 48 kHz mastering chain switchable live between **Original (Taito EN)** and **REMASTER (HD DSP)** with a 20 ms glitch-free crossfade.
+- **Tabbed in-game submenu** (`VIDEO`, `AUDIO`, `BEZEL`, `SYSTEM`) with keyboard & gamepad navigation.
+- Verified at full speed (`59.0 fps`, 0 drops / 0 underruns) on **Arch Linux (Wayland + PipeWire)** and **Windows x64 under Wine 11.23 (Direct3D + WASAPI)**.
+
 ## ReplicantGaiden 0.0.10 — Audio Remaster, HD Textures, Tabbed Submenus & 16:9 Interactive Bezel
 
 **Audio**

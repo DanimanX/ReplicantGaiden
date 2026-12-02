@@ -10,14 +10,14 @@ Follow development and release news on X: **[@DanimanX](https://x.com/DanimanX)*
 
 > **You must own an original copy of the game.** ReplicantGaiden does not include *Darius Gaiden*: supply your own `dariusg.zip` (from your own board or a legally obtained dump). The recompiled routines are derived from that game's program; do not redistribute them or the ROM. The program shows this notice at start-up.
 
-> **Status: 0.0.10.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
+> **Status: 0.1.0.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
 
 <p align="center">
   <img src="assets/replicantgaiden-demo.gif" alt="ReplicantGaiden running Stage 1 (Zone A) with the interactive 16:9 cockpit bezel: Original 1x vs live HD Textures (xBR 3x) vs HD Textures + CRT Scanlines filter, tabbed in-game submenu (Video, Bezel, Audio Remaster), animated joystick and buttons, ship health and power-ups, branching minimap, radar progress, and animated King Fossil boss portrait" width="768">
 </p>
 <p align="center"><sub>Zone A (Stage 1) with the interactive 16:9 cockpit bezel: switching live from Original 1x → HD Textures (xBR 3x) → HD Textures + CRT Scanlines filter via the tabbed submenu (Video / Bezel / Audio Remaster).</sub></p>
 
-## What works in 0.0.10
+## What works in 0.1.0
 
 - **Recompiled game code:** 2583 routines (2415 of the 2606 decompiled function addresses) are hooked; those that matched the interpreter in differential testing run as native C (~80 % of emulated CPU cycles, ~44 % excluding the idle loop). Anything else, and any call that hits an undecompiled path, rolls back its RAM writes and runs in the interpreter. `--interpreter` runs everything interpreted; `--native-verify` diffs every call against it.
 
