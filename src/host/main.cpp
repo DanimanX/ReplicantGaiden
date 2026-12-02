@@ -1,4 +1,5 @@
 // ReplicantGaiden host: window, input, pacing, settings, in-game menu.
+#define RG_SDL_MAIN 1
 #include "sdl_compat.h"
 #include <algorithm>
 #include <atomic>

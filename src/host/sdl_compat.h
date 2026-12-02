@@ -4,7 +4,9 @@
 #pragma once
 #ifndef RG_SDL2
 #include <SDL3/SDL.h>
+#ifdef RG_SDL_MAIN
 #include <SDL3/SDL_main.h>
+#endif
 #define RG_EV_PAD_WHICH(e)      ((e).gdevice.which)
 #define RG_EV_BTN(e)            ((e).gbutton.button)
 #define RG_EV_BTN_WHICH(e)      ((e).gbutton.which)
@@ -22,7 +24,9 @@ static inline void rg_audio_pause(SDL_AudioStream* s, bool pause) {
 }
 #else
 #include <SDL.h>
+#ifdef RG_SDL_MAIN
 #include <SDL_main.h>
+#endif
 #include <cstdarg>
 #include <dlfcn.h>
 #include <cstdio>
