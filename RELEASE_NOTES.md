@@ -1,3 +1,21 @@
+## ReplicantGaiden 0.0.10 — Audio Remaster, HD Textures, Tabbed Submenus & 16:9 Interactive Bezel
+
+**Audio**
+- **Studio Remaster DSP mode** (`src/host/audio_remaster.*`): real-time 48 kHz mastering chain tailored for *Darius Gaiden* (DC blocker, 3-band EQ, high-frequency harmonic exciter, bass-safe Mid/Side stereo widener, subtle plate reverb, soft-knee compressor and limiter).
+- Switch live between **Original (Taito EN)** and **REMASTER (HD DSP)** from the `AUDIO` submenu with a glitch-free 20 ms crossfade (`audio_remaster` in `settings.ini`).
+
+**Video**
+- **Real-time HD Textures** (`src/video/hd_upscale.*`): multi-threaded edge-directed xBR-inspired 2x/3x/4x upscaler with perceptual YCbCr color distance and micro-contrast enhancement. Toggle live anytime from `VIDEO → HD Textures` (`hd_textures` in `settings.ini`).
+- Optional **CRT Scanlines** (`Off / Subtle / Strong`).
+
+**16:9 Interactive Cockpit Bezel & Live RAM Telemetry**
+- Maximized central 4:3 game viewport (~94% of screen height on 16:9 displays; auto-hides on 4:3 handhelds).
+- **Left panel (Cyan):** live animated 8-way joystick and action buttons, 7-segment Stage/Zone digital display, ship lives, shield/arm gauge, Shot/Bomb/Arm power-up meters, Black Hole Bomb counter, and animated *Silver Hawk* wireframe schematic.
+- **Right panel (Red):** full 28-zone branching pyramid minimap tracking the chosen path, rotating tactical radar with live stage progress %, segmented boss HP meter, and custom animated holographic portraits for all 17 *Darius Gaiden* bosses mapped across all 28 zones (`A`–`V'`).
+
+**UI**
+- **Tabbed in-game submenu** (`VIDEO`, `AUDIO`, `BEZEL`, `SYSTEM`), navigable with keyboard (`Q`/`E`, `PgUp`/`PgDn`, arrows) and gamepad (`L1`/`R1`, D-pad, A/B).
+
 ## ReplicantGaiden 0.0.9 — louder audio
 
 **Audio**
