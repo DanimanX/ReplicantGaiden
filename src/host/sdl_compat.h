@@ -60,11 +60,15 @@ typedef SDL_GameControllerAxis SDL_GamepadAxis;
 #define SDL_GAMEPAD_BUTTON_DPAD_DOWN SDL_CONTROLLER_BUTTON_DPAD_DOWN
 #define SDL_GAMEPAD_BUTTON_DPAD_LEFT SDL_CONTROLLER_BUTTON_DPAD_LEFT
 #define SDL_GAMEPAD_BUTTON_DPAD_RIGHT SDL_CONTROLLER_BUTTON_DPAD_RIGHT
+#define SDL_GAMEPAD_BUTTON_LEFT_SHOULDER SDL_CONTROLLER_BUTTON_LEFTSHOULDER
+#define SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER SDL_CONTROLLER_BUTTON_RIGHTSHOULDER
 #define SDL_GAMEPAD_AXIS_LEFTX SDL_CONTROLLER_AXIS_LEFTX
 #define SDL_GAMEPAD_AXIS_LEFTY SDL_CONTROLLER_AXIS_LEFTY
 #define SDL_SCALEMODE_NEAREST SDL_ScaleModeNearest
 #define SDL_SCALEMODE_LINEAR SDL_ScaleModeLinear
 #define SDLK_P SDLK_p
+#define SDLK_Q SDLK_q
+#define SDLK_E SDLK_e
 #ifndef SDL_clamp
 #define SDL_clamp(x, a, b) (((x) < (a)) ? (a) : (((x) > (b)) ? (b) : (x)))
 #endif
@@ -113,6 +117,7 @@ static inline SDL_Surface* rg_read_pixels(SDL_Renderer* r) {
 #define SDL_RenderReadPixels(r, rect) rg_read_pixels(r)
 #define SDL_Init(f) (SDL_Init(f) == 0)
 #define SDL_RenderFillRect SDL_RenderFillRectF
+#define SDL_RenderLine SDL_RenderDrawLineF
 #define SDL_DestroySurface SDL_FreeSurface
 #define SDL_GetCurrentRenderOutputSize SDL_GetRendererOutputSize
 #define SDL_SetRenderVSync(r, v) rg_set_vsync(r, v)

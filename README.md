@@ -13,9 +13,9 @@ Follow development and release news on X: **[@DanimanX](https://x.com/DanimanX)*
 > **Status: 0.0.9.** This is a **recompilation** project: the game's own code, decompiled to C ([Taitof3Decomp](https://github.com/DanimanX/Taitof3Decomp)), runs natively on the host. A 68000 interpreter (Musashi) stays underneath as a safety net for routines that are not recompiled yet or that did not pass verification, and as the reference for `--verify`. See [`docs/PLAN.md`](docs/PLAN.md) and [Limitations](#limitations).
 
 <p align="center">
-  <img src="assets/replicantgaiden-demo.gif" alt="ReplicantGaiden running: attract mode, a credit, gameplay in zone A, then the in-game menu raising the internal resolution to 4x, switching to bilinear filtering and turning on the FPS overlay" width="496">
+  <img src="assets/replicantgaiden-demo.gif" alt="ReplicantGaiden running Stage 1 (Zone A) with the interactive 16:9 cockpit bezel: animated joystick and buttons, stage/zone counter, ship health and power-ups, Silver Hawk schematic, branching zone minimap, radar stage progress, animated King Fossil boss portrait, and the tabbed in-game submenu (HD Textures / Audio Remaster)" width="768">
 </p>
-<p align="center"><sub>Attract mode, coin and start, zone A, then the in-game menu (Esc / Select+Start): internal resolution 1x → 4x, bilinear filter, FPS overlay. Recorded from the Linux build.</sub></p>
+<p align="center"><sub>Zone A (Stage 1) with the interactive 16:9 cockpit bezel (live controls, ship status &amp; power-ups, branching minimap, radar progress, animated King Fossil portrait) and the tabbed in-game submenu (HD Textures &amp; Audio Remaster).</sub></p>
 
 ## What works in 0.0.9
 

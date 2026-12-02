@@ -51,13 +51,18 @@ add_library(miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC third_party/miniz)
 target_compile_options(miniz PRIVATE -w)
 
-add_library(f3video STATIC src/video/f3_video.c)
+add_library(f3video STATIC src/video/f3_video.c src/video/hd_upscale.c)
 find_package(Threads REQUIRED)
 target_link_libraries(f3video PUBLIC Threads::Threads)
 target_include_directories(f3video PUBLIC src/video)
 target_compile_options(f3video PRIVATE -Wall -Wextra)
 
-add_executable(replicantgaiden src/host/main.cpp)
+add_executable(replicantgaiden
+  src/host/main.cpp
+  src/host/audio_remaster.cpp
+  src/host/boss_assets.cpp
+  src/host/bezel.cpp
+  src/host/menu.cpp)
 target_link_libraries(replicantgaiden PRIVATE ${RG_SDL_TARGET} f3machine f3video)
 option(RG_STATIC_CXX "Link libstdc++/libgcc statically (handheld builds made on an old glibc)" OFF)
 if(RG_STATIC_CXX)
