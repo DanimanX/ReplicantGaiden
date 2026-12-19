@@ -1,0 +1,20 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Darius Gaiden",
+  "system": "Arcade",
+  "type": "recomp",
+  "status": "playable",
+  "approach": "Static C recompilation via Taitof3Decomp with Musashi 68000 fallback",
+  "original": {
+    "region": "World",
+    "revision": "dariusg (Taito F3, 1994)"
+  },
+  "maintainers": [
+    "DanimanX"
+  ],
+  "links": [
+    "https://github.com/DanimanX/ReplicantGaiden/releases",
+    "https://x.com/DanimanX"
+  ],
+  "notes": "Native Windows/Linux/macOS (x86_64 + arm64) and PortMaster GLES/Vulkan builds. Requires user-supplied dariusg.zip."
+}
